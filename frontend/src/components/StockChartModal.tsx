@@ -37,6 +37,7 @@ export function StockChartModal({
   const [bars, setBars] = useState<StockChartBar[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showFastEmas, setShowFastEmas] = useState(false);
 
   useEffect(() => {
     if (!symbol) return;
@@ -140,6 +141,26 @@ export function StockChartModal({
       title: '50 EMA',
     });
 
+    const ema9Series = showFastEmas
+      ? chart.addSeries(LineSeries, {
+          color: '#22d3ee',
+          lineWidth: 1,
+          priceLineVisible: false,
+          lastValueVisible: true,
+          title: '9 EMA',
+        })
+      : null;
+
+    const ema15Series = showFastEmas
+      ? chart.addSeries(LineSeries, {
+          color: '#e879f9',
+          lineWidth: 1,
+          priceLineVisible: false,
+          lastValueVisible: true,
+          title: '15 EMA',
+        })
+      : null;
+
     const volumeSeries = chart.addSeries(HistogramSeries, {
       priceFormat: { type: 'volume' },
       priceScaleId: '',
@@ -161,6 +182,12 @@ export function StockChartModal({
 
     ema20Series.setData(bars.map((b) => ({ time: b.time, value: b.ema_20 })));
     ema50Series.setData(bars.map((b) => ({ time: b.time, value: b.ema_50 })));
+    if (ema9Series) {
+      ema9Series.setData(bars.map((b) => ({ time: b.time, value: b.ema_9 })));
+    }
+    if (ema15Series) {
+      ema15Series.setData(bars.map((b) => ({ time: b.time, value: b.ema_15 })));
+    }
     volumeSeries.setData(
       bars.map((b) => ({
         time: b.time,
@@ -221,7 +248,7 @@ export function StockChartModal({
       resizeObserver.disconnect();
       chart.remove();
     };
-  }, [symbol, bars, entryPrice, stopLoss, targetPrice]);
+  }, [symbol, bars, entryPrice, stopLoss, targetPrice, showFastEmas]);
 
   if (!symbol) return null;
 
@@ -257,6 +284,27 @@ export function StockChartModal({
             )}
 
             <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setShowFastEmas((prev) => !prev)}
+                className={`rounded border px-2 py-0.5 font-medium transition ${
+                  showFastEmas
+                    ? 'border-cyan-400/50 bg-cyan-500/15 text-cyan-200'
+                    : 'border-slate-700 bg-slate-800 text-slate-300 hover:border-slate-600'
+                }`}
+              >
+                Show 9/15 EMA
+              </button>
+              {showFastEmas && (
+                <>
+                  <span className="rounded border border-cyan-400/30 bg-cyan-400/10 px-2 py-0.5 text-cyan-300">
+                    9 EMA
+                  </span>
+                  <span className="rounded border border-fuchsia-400/30 bg-fuchsia-400/10 px-2 py-0.5 text-fuchsia-300">
+                    15 EMA
+                  </span>
+                </>
+              )}
               <span className="rounded border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-amber-300">
                 20 EMA
               </span>

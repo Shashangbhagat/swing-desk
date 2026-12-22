@@ -484,8 +484,18 @@ export function JournalPage() {
                             {trade.sector}
                           </div>
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3 font-mono text-[11px] text-slate-300">
-                          {trade.setup_type}
+                        <td className="px-4 py-3 font-mono text-[11px] text-slate-300">
+                          <div>{trade.setup_type}</div>
+                          {trade.secondary_setups && (
+                            <div className="mt-0.5 text-[10px] text-violet-300">
+                              +{trade.secondary_setups}
+                            </div>
+                          )}
+                          {trade.setup_type === 'GAP_UP_PULLBACK' && (
+                            <div className="mt-1 inline-block rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-sans text-[10px] text-amber-200">
+                              Trail SL to candle low after close below 9 EMA
+                            </div>
+                          )}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-slate-200">
                           {trade.quantity}
@@ -628,6 +638,8 @@ export function JournalPage() {
                 className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 outline-none focus:border-emerald-500"
               >
                 <option value="">All Setups</option>
+                <option value="VCP">VCP</option>
+                <option value="GAP_UP_PULLBACK">GAP_UP_PULLBACK</option>
                 <option value="BASE_BREAKOUT">BASE_BREAKOUT</option>
                 <option value="EMA20_PULLBACK">EMA20_PULLBACK</option>
                 <option value="MANUAL">MANUAL</option>
@@ -702,8 +714,18 @@ export function JournalPage() {
                             {trade.sector}
                           </div>
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3 font-mono text-[11px] text-slate-300">
-                          {trade.setup_type}
+                        <td className="px-4 py-3 font-mono text-[11px] text-slate-300">
+                          <div>{trade.setup_type}</div>
+                          {trade.secondary_setups && (
+                            <div className="mt-0.5 text-[10px] text-violet-300">
+                              +{trade.secondary_setups}
+                            </div>
+                          )}
+                          {trade.setup_type === 'GAP_UP_PULLBACK' && (
+                            <div className="mt-1 inline-block rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-sans text-[10px] text-amber-200">
+                              Trail SL to candle low after close below 9 EMA
+                            </div>
+                          )}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3 tabular-nums text-slate-400">
                           <div>{trade.entry_date}</div>

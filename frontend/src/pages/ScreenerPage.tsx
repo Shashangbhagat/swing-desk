@@ -38,6 +38,68 @@ const SECTOR_OPTIONS = [
   'Other',
 ];
 
+const SCREENER_FILTERS_KEY = 'swing_desk.screener_filters.v1';
+
+const VALID_SETUP_FILTERS = new Set<ScreenerSetupType>([
+  'VCP',
+  'GAP_UP_PULLBACK',
+  'BASE_BREAKOUT',
+  'EMA20_PULLBACK',
+]);
+
+interface PersistedScreenerFilters {
+  selectedSetups: ScreenerSetupType[];
+  confluenceOnly: boolean;
+  focusOnly: boolean;
+  deliveryOnly: boolean;
+  hideBlocked: boolean;
+  includeAll: boolean;
+  minPrice: string;
+  minTurnoverCr: string;
+}
+
+const DEFAULT_SCREENER_FILTERS: PersistedScreenerFilters = {
+  selectedSetups: [],
+  confluenceOnly: false,
+  focusOnly: false,
+  deliveryOnly: false,
+  hideBlocked: false,
+  includeAll: false,
+  minPrice: '100',
+  minTurnoverCr: '10',
+};
+
+function loadSavedFilters(): PersistedScreenerFilters {
+  try {
+    const raw = window.localStorage.getItem(SCREENER_FILTERS_KEY);
+    if (!raw) return DEFAULT_SCREENER_FILTERS;
+    const parsed = JSON.parse(raw) as Partial<PersistedScreenerFilters>;
+    const validSetups = Array.isArray(parsed.selectedSetups)
+      ? parsed.selectedSetups.filter((s): s is ScreenerSetupType =>
+          VALID_SETUP_FILTERS.has(s as ScreenerSetupType),
+        )
+      : [];
+    return {
+      selectedSetups: validSetups,
+      confluenceOnly: Boolean(parsed.confluenceOnly),
+      focusOnly: Boolean(parsed.focusOnly),
+      deliveryOnly: Boolean(parsed.deliveryOnly),
+      hideBlocked: Boolean(parsed.hideBlocked),
+      includeAll: Boolean(parsed.includeAll),
+      minPrice:
+        typeof parsed.minPrice === 'string' && parsed.minPrice !== ''
+          ? parsed.minPrice
+          : DEFAULT_SCREENER_FILTERS.minPrice,
+      minTurnoverCr:
+        typeof parsed.minTurnoverCr === 'string' && parsed.minTurnoverCr !== ''
+          ? parsed.minTurnoverCr
+          : DEFAULT_SCREENER_FILTERS.minTurnoverCr,
+    };
+  } catch {
+    return DEFAULT_SCREENER_FILTERS;
+  }
+}
+
 function formatPrice(val: number): string {
   return `₹${val.toLocaleString('en-IN', {
     minimumFractionDigits: 2,
@@ -51,6 +113,18 @@ function formatSignedPct(val: number): string {
 }
 
 function setupBadge(setupType: string) {
+  if (setupType === 'VCP') {
+    return {
+      label: 'VCP',
+      className: 'border-violet-500/35 bg-violet-500/15 text-violet-300',
+    };
+  }
+  if (setupType === 'GAP_UP_PULLBACK') {
+    return {
+      label: 'GAP-UP PULLBACK',
+      className: 'border-amber-500/35 bg-amber-500/15 text-amber-300',
+    };
+  }
   if (setupType === 'BASE_BREAKOUT') {
     return {
       label: 'BASE BREAKOUT',
@@ -77,7 +151,31 @@ function buildPlannerUrl(row: ScreenerCandidate): string {
     setup: row.setup_type,
     sector: row.sector,
   });
+  if (row.setup_types && row.setup_types.length > 1) {
+    qs.set('secondary_setups', row.setup_types.slice(1).join(','));
+  }
   return `/planner?${qs.toString()}`;
+}
+
+function formatSetupMeta(row: ScreenerCandidate): string | null {
+  const parts: string[] = [];
+  const vcpMeta = row.setup_details?.VCP?.meta as
+    | { leg_depths_pct?: number[] }
+    | undefined;
+  const depths = vcpMeta?.leg_depths_pct ?? row.pattern_meta?.leg_depths_pct;
+  if (depths && depths.length === 3) {
+    parts.push(depths.map((d) => `${d.toFixed(0)}%`).join(' → '));
+  }
+
+  const gapMeta = row.setup_details?.GAP_UP_PULLBACK?.meta as
+    | { gap_close_pct?: number; pullback_ema?: string }
+    | undefined;
+  if (gapMeta?.gap_close_pct !== undefined) {
+    parts.push(
+      `Gap +${gapMeta.gap_close_pct.toFixed(1)}% · ${gapMeta.pullback_ema ?? 'EMA'}`,
+    );
+  }
+  return parts.length > 0 ? parts.join(' | ') : null;
 }
 
 export function ScreenerPage() {
@@ -91,14 +189,73 @@ export function ScreenerPage() {
   );
   const [syncError, setSyncError] = useState<string | null>(null);
 
-  // Filters
-  const [setupFilter, setSetupFilter] = useState<ScreenerSetupType>('ALL');
-  const [focusOnly, setFocusOnly] = useState(false);
-  const [deliveryOnly, setDeliveryOnly] = useState(false);
-  const [hideBlocked, setHideBlocked] = useState(false);
-  const [includeAll, setIncludeAll] = useState(false);
-  const [minPrice, setMinPrice] = useState('100');
-  const [minTurnoverCr, setMinTurnoverCr] = useState('10');
+  // Filters (restored from localStorage)
+  const initialFilters = useMemo(() => loadSavedFilters(), []);
+  const [selectedSetups, setSelectedSetups] = useState<ScreenerSetupType[]>(
+    initialFilters.selectedSetups,
+  );
+  const [confluenceOnly, setConfluenceOnly] = useState(
+    initialFilters.confluenceOnly,
+  );
+  const [focusOnly, setFocusOnly] = useState(initialFilters.focusOnly);
+  const [deliveryOnly, setDeliveryOnly] = useState(initialFilters.deliveryOnly);
+  const [hideBlocked, setHideBlocked] = useState(initialFilters.hideBlocked);
+  const [includeAll, setIncludeAll] = useState(initialFilters.includeAll);
+  const [minPrice, setMinPrice] = useState(initialFilters.minPrice);
+  const [minTurnoverCr, setMinTurnoverCr] = useState(
+    initialFilters.minTurnoverCr,
+  );
+
+  useEffect(() => {
+    try {
+      const payload: PersistedScreenerFilters = {
+        selectedSetups,
+        confluenceOnly,
+        focusOnly,
+        deliveryOnly,
+        hideBlocked,
+        includeAll,
+        minPrice,
+        minTurnoverCr,
+      };
+      window.localStorage.setItem(
+        SCREENER_FILTERS_KEY,
+        JSON.stringify(payload),
+      );
+    } catch {
+      // Ignore storage quota / private mode errors
+    }
+  }, [
+    selectedSetups,
+    confluenceOnly,
+    focusOnly,
+    deliveryOnly,
+    hideBlocked,
+    includeAll,
+    minPrice,
+    minTurnoverCr,
+  ]);
+
+  const hasNonDefaultFilters =
+    selectedSetups.length > 0 ||
+    confluenceOnly ||
+    focusOnly ||
+    deliveryOnly ||
+    hideBlocked ||
+    includeAll ||
+    minPrice !== DEFAULT_SCREENER_FILTERS.minPrice ||
+    minTurnoverCr !== DEFAULT_SCREENER_FILTERS.minTurnoverCr;
+
+  const resetFilters = () => {
+    setSelectedSetups(DEFAULT_SCREENER_FILTERS.selectedSetups);
+    setConfluenceOnly(DEFAULT_SCREENER_FILTERS.confluenceOnly);
+    setFocusOnly(DEFAULT_SCREENER_FILTERS.focusOnly);
+    setDeliveryOnly(DEFAULT_SCREENER_FILTERS.deliveryOnly);
+    setHideBlocked(DEFAULT_SCREENER_FILTERS.hideBlocked);
+    setIncludeAll(DEFAULT_SCREENER_FILTERS.includeAll);
+    setMinPrice(DEFAULT_SCREENER_FILTERS.minPrice);
+    setMinTurnoverCr(DEFAULT_SCREENER_FILTERS.minTurnoverCr);
+  };
 
   // Watchlist & Risk Flags Modals
   const [showWatchlist, setShowWatchlist] = useState(false);
@@ -121,7 +278,9 @@ export function ScreenerPage() {
 
     try {
       const res = await apiClient.scanSetups({
-        setup: setupFilter,
+        setup: selectedSetups.length > 0 ? selectedSetups : 'ALL',
+        match_mode: 'ANY',
+        min_setups: confluenceOnly ? 2 : 1,
         focus_only: focusOnly,
         delivery_only: deliveryOnly,
         min_price:
@@ -142,7 +301,8 @@ export function ScreenerPage() {
       setLoadingScan(false);
     }
   }, [
-    setupFilter,
+    selectedSetups,
+    confluenceOnly,
     focusOnly,
     deliveryOnly,
     hideBlocked,
@@ -256,8 +416,9 @@ export function ScreenerPage() {
             )}
           </div>
           <p className="mt-1 text-xs text-slate-400">
-            Scans liquid NSE cash watchlist stocks for Tight Base Breakouts &amp;
-            Rising 20 EMA Pullbacks with Bhavcopy delivery confirmation.
+            Scans liquid NSE cash watchlist stocks for VCP, Gap-Up Pullbacks,
+            Tight Base Breakouts &amp; Rising 20 EMA Pullbacks with Bhavcopy
+            delivery confirmation.
           </p>
         </div>
 
@@ -295,7 +456,7 @@ export function ScreenerPage() {
             ) : (
               <Database className="h-3.5 w-3.5 text-emerald-400" />
             )}
-            {syncingBars ? 'Syncing 6M Bars...' : 'Sync Stock Bars (6M)'}
+            {syncingBars ? 'Syncing 1Y Bars...' : 'Sync Stock Bars (1Y)'}
           </button>
 
           <button
@@ -451,29 +612,60 @@ export function ScreenerPage() {
             <Filter className="h-3 w-3" />
             Setup
           </span>
+          <button
+            type="button"
+            onClick={() => setSelectedSetups([])}
+            className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+              selectedSetups.length === 0
+                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                : 'border-slate-800 bg-slate-950/70 text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            All Setups
+          </button>
           {(
             [
-              { value: 'ALL', label: 'All Setups' },
               { value: 'BASE_BREAKOUT', label: 'Base Breakout' },
               { value: 'EMA20_PULLBACK', label: '20 EMA Pullback' },
+              { value: 'VCP', label: 'VCP' },
+              { value: 'GAP_UP_PULLBACK', label: 'Gap-Up Pullback' },
             ] as const
-          ).map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              onClick={() => setSetupFilter(opt.value)}
-              className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
-                setupFilter === opt.value
-                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                  : 'border-slate-800 bg-slate-950/70 text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
+          ).map((opt) => {
+            const active = selectedSetups.includes(opt.value);
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() =>
+                  setSelectedSetups((prev) =>
+                    prev.includes(opt.value)
+                      ? prev.filter((item) => item !== opt.value)
+                      : [...prev, opt.value],
+                  )
+                }
+                className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                  active
+                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                    : 'border-slate-800 bg-slate-950/70 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-1.5 text-xs text-slate-300">
+            <input
+              type="checkbox"
+              checked={confluenceOnly}
+              onChange={(e) => setConfluenceOnly(e.target.checked)}
+              className="accent-emerald-500"
+            />
+            Confluence (2+)
+          </label>
+
           <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-1.5 text-xs text-slate-300">
             <input
               type="checkbox"
@@ -543,6 +735,16 @@ export function ScreenerPage() {
               className="w-20 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs tabular-nums text-slate-100 outline-none focus:border-emerald-500"
             />
           </div>
+
+          {hasNonDefaultFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-300 transition hover:border-slate-600 hover:bg-slate-800 hover:text-slate-100"
+            >
+              Reset Filters
+            </button>
+          )}
         </div>
       </section>
 
@@ -597,7 +799,7 @@ export function ScreenerPage() {
                 No Watchlist Stock Bars Cached Yet
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-slate-400">
-                {scanData.missing_bars.length} watchlist stocks need 6 months of
+                {scanData.missing_bars.length} watchlist stocks need 1 year of
                 daily OHLCV bars in SQLite before setup detection can run.
               </p>
               <button
@@ -611,7 +813,7 @@ export function ScreenerPage() {
                 ) : (
                   <Database className="h-3.5 w-3.5" />
                 )}
-                Sync Stock Bars (6M)
+                Sync Stock Bars (1Y)
               </button>
             </div>
           </div>
@@ -679,7 +881,11 @@ export function ScreenerPage() {
                   </tr>
                 ) : scanData?.matches.length ? (
                   scanData.matches.map((row) => {
-                    const badge = setupBadge(row.setup_type);
+                    const tags =
+                      row.setup_types && row.setup_types.length > 0
+                        ? row.setup_types
+                        : [row.setup_type];
+                    const metaText = formatSetupMeta(row);
                     const isBlocked = row.risk_status === 'BLOCKED';
                     const isCaution = row.risk_status === 'CAUTION';
                     const riskClass = isBlocked
@@ -724,12 +930,39 @@ export function ScreenerPage() {
                           </div>
                         </td>
 
-                        <td className="whitespace-nowrap px-4 py-3">
-                          <span
-                            className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold ${badge.className}`}
-                          >
-                            {badge.label}
-                          </span>
+                        <td className="px-4 py-3">
+                          <div className="flex flex-col items-start gap-1">
+                            <div className="flex flex-wrap items-center gap-1">
+                              {tags.map((tag) => {
+                                const badge = setupBadge(tag);
+                                return (
+                                  <span
+                                    key={tag}
+                                    title={row.note}
+                                    className={`inline-flex whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-semibold ${badge.className}`}
+                                  >
+                                    {badge.label}
+                                  </span>
+                                );
+                              })}
+                              {row.setup_count >= 2 && (
+                                <span
+                                  title={`${row.setup_count} setups matched simultaneously`}
+                                  className="inline-flex rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300"
+                                >
+                                  +{row.setup_count - 1}
+                                </span>
+                              )}
+                            </div>
+                            {metaText && (
+                              <span
+                                title={row.note}
+                                className="font-mono text-[10px] tabular-nums text-slate-400"
+                              >
+                                {metaText}
+                              </span>
+                            )}
+                          </div>
                         </td>
 
                         <td className="whitespace-nowrap px-4 py-3">

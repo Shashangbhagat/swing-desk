@@ -190,7 +190,12 @@ export interface WatchlistSyncResponse {
   message: string;
 }
 
-export type ScreenerSetupType = 'ALL' | 'BASE_BREAKOUT' | 'EMA20_PULLBACK';
+export type ScreenerSetupType =
+  | 'ALL'
+  | 'VCP'
+  | 'GAP_UP_PULLBACK'
+  | 'BASE_BREAKOUT'
+  | 'EMA20_PULLBACK';
 
 export interface RiskFlagDetail {
   code: string;
@@ -327,6 +332,7 @@ export interface PlannerSaveRequest extends PlannerCalculateRequest {
   status?: 'PLANNED' | 'OPEN';
   entry_date?: string;
   notes?: string;
+  secondary_setups?: string;
 }
 
 export interface PlannedTrade {
@@ -334,6 +340,7 @@ export interface PlannedTrade {
   symbol: string;
   sector: string;
   setup_type: string;
+  secondary_setups: string | null;
   status: 'PLANNED' | 'OPEN' | 'CLOSED' | string;
   entry_price: number;
   stop_loss: number;
@@ -372,6 +379,7 @@ export interface OpenTradeEnriched {
   symbol: string;
   sector: string;
   setup_type: string;
+  secondary_setups: string | null;
   entry_price: number;
   initial_stop_loss: number;
   stop_loss: number;
@@ -399,6 +407,7 @@ export interface ClosedTrade {
   symbol: string;
   sector: string;
   setup_type: string;
+  secondary_setups: string | null;
   status: string;
   entry_price: number;
   initial_stop_loss: number | null;
@@ -472,6 +481,8 @@ export interface StockChartBar {
   low: number;
   close: number;
   volume: number;
+  ema_9: number;
+  ema_15: number;
   ema_20: number;
   ema_50: number;
 }
@@ -481,11 +492,27 @@ export interface StockChartResponse {
   bars: StockChartBar[];
 }
 
+export interface SetupMatchDetail {
+  suggested_entry: number;
+  suggested_stop: number;
+  stop_dist_pct: number;
+  meta?: Record<string, unknown> | null;
+}
+
 export interface ScreenerCandidate {
   symbol: string;
   sector: string;
   in_focus_sector: boolean;
-  setup_type: 'BASE_BREAKOUT' | 'EMA20_PULLBACK' | 'WATCHLIST' | string;
+  setup_type:
+    | 'VCP'
+    | 'GAP_UP_PULLBACK'
+    | 'BASE_BREAKOUT'
+    | 'EMA20_PULLBACK'
+    | 'WATCHLIST'
+    | string;
+  setup_types: string[];
+  setup_count: number;
+  setup_details: Record<string, SetupMatchDetail>;
   as_of_date: string;
   close: number;
   day_change_pct: number;
@@ -508,6 +535,11 @@ export interface ScreenerCandidate {
   days_to_earnings: number | null;
   is_asm_gsm: boolean;
   sector_open_count: number;
+  pattern_meta?: {
+    leg_depths_pct?: number[];
+    vol_dryup_ratio?: number;
+    pivot_high?: number;
+  } | null;
 }
 
 export interface MissingBarsItem {
@@ -517,7 +549,9 @@ export interface MissingBarsItem {
 }
 
 export interface ScreenerScanParams {
-  setup?: ScreenerSetupType;
+  setup?: string | string[];
+  match_mode?: 'ANY' | 'ALL';
+  min_setups?: number;
   focus_only?: boolean;
   delivery_only?: boolean;
   min_price?: number;
@@ -631,7 +665,15 @@ export const apiClient = {
     }),
   scanSetups: (params: ScreenerScanParams = {}): Promise<ScreenerScanResponse> => {
     const query = new URLSearchParams();
-    if (params.setup) query.set('setup', params.setup);
+    if (params.setup) {
+      const setupParam = Array.isArray(params.setup)
+        ? params.setup.join(',')
+        : params.setup;
+      if (setupParam) query.set('setup', setupParam);
+    }
+    if (params.match_mode) query.set('match_mode', params.match_mode);
+    if (params.min_setups !== undefined)
+      query.set('min_setups', String(params.min_setups));
     if (params.focus_only !== undefined)
       query.set('focus_only', String(params.focus_only));
     if (params.delivery_only !== undefined)

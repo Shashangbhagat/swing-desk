@@ -38,6 +38,8 @@ const SECTOR_OPTIONS = [
 ];
 
 const SETUP_OPTIONS = [
+  { value: 'VCP', label: 'VCP (Volatility Contraction)' },
+  { value: 'GAP_UP_PULLBACK', label: 'Gap-Up Pullback (9/15 EMA)' },
   { value: 'BASE_BREAKOUT', label: 'Tight Base Breakout' },
   { value: 'EMA20_PULLBACK', label: '20 EMA Pullback' },
   { value: 'MANUAL', label: 'Manual Setup' },
@@ -64,9 +66,13 @@ export function PlannerPage() {
     const qSector = (searchParams.get('sector') ?? '').trim();
     const qSetupRaw = (searchParams.get('setup') ?? '').trim().toUpperCase();
     const qSetup =
-      qSetupRaw === 'BASE_BREAKOUT' || qSetupRaw === 'EMA20_PULLBACK'
+      qSetupRaw === 'VCP' ||
+      qSetupRaw === 'GAP_UP_PULLBACK' ||
+      qSetupRaw === 'BASE_BREAKOUT' ||
+      qSetupRaw === 'EMA20_PULLBACK'
         ? qSetupRaw
         : 'MANUAL';
+    const qSecondary = (searchParams.get('secondary_setups') ?? '').trim();
     const qEntry = Number(searchParams.get('entry'));
     const qStop = Number(searchParams.get('stop'));
     const qTarget = Number(searchParams.get('target'));
@@ -86,6 +92,7 @@ export function PlannerPage() {
       sector: SECTOR_OPTIONS.includes(qSector) ? qSector : SECTOR_OPTIONS[0],
       hasExplicitSector: Boolean(qSector),
       setupType: qSetup,
+      secondarySetups: qSecondary,
       entryPrice: hasEntry ? String(round2(qEntry)) : '',
       stopLoss: hasStop ? String(round2(qStop)) : '',
       targetPrice: computedTarget,
@@ -95,6 +102,7 @@ export function PlannerPage() {
   const [symbol, setSymbol] = useState(initialHydration.symbol);
   const [sector, setSector] = useState(initialHydration.sector);
   const [setupType, setSetupType] = useState(initialHydration.setupType);
+  const [secondarySetups] = useState(initialHydration.secondarySetups);
   const [entryPrice, setEntryPrice] = useState(initialHydration.entryPrice);
   const [stopLoss, setStopLoss] = useState(initialHydration.stopLoss);
   const [targetPrice, setTargetPrice] = useState(initialHydration.targetPrice);
@@ -290,6 +298,7 @@ export function PlannerPage() {
         symbol: plan.symbol,
         sector: plan.sector,
         setup_type: plan.setup_type,
+        secondary_setups: secondarySetups || undefined,
         entry_price: plan.entry_price,
         stop_loss: plan.stop_loss,
         target_price: plan.target_price,
@@ -704,6 +713,11 @@ export function PlannerPage() {
                     {plan.symbol}
                   </span>
                   <span className="text-xs text-slate-400">{plan.sector}</span>
+                  {secondarySetups && (
+                    <span className="rounded-full border border-violet-500/30 bg-violet-500/10 px-2.5 py-0.5 text-[11px] font-medium text-violet-300">
+                      Also matched: {secondarySetups}
+                    </span>
+                  )}
                 </div>
 
                 <button

@@ -30,6 +30,7 @@ class OpenTradeEnriched:
     symbol: str
     sector: str
     setup_type: str
+    secondary_setups: Optional[str]
     entry_price: float
     initial_stop_loss: float
     stop_loss: float
@@ -219,6 +220,7 @@ def get_open_trades_with_metrics(db: Session) -> list[OpenTradeEnriched]:
                 symbol=trade.symbol,
                 sector=trade.sector,
                 setup_type=trade.setup_type,
+                secondary_setups=trade.secondary_setups,
                 entry_price=round(float(trade.entry_price), 2),
                 initial_stop_loss=round(initial_sl, 2),
                 stop_loss=round(float(trade.stop_loss), 2),
@@ -385,6 +387,8 @@ def get_journal_summary(
 
     # Setup Breakdown
     grouped: dict[str, list[Trade]] = {
+        "VCP": [],
+        "GAP_UP_PULLBACK": [],
         "BASE_BREAKOUT": [],
         "EMA20_PULLBACK": [],
         "MANUAL": [],

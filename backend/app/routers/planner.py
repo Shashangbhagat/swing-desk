@@ -81,6 +81,7 @@ class PlannerSaveRequest(PlannerCalculateRequest):
     status: TradeStatus = TradeStatus.PLANNED
     entry_date: Optional[date] = None
     notes: Optional[str] = None
+    secondary_setups: Optional[str] = None
 
 
 class PlannedTradeOut(BaseModel):
@@ -90,6 +91,7 @@ class PlannedTradeOut(BaseModel):
     symbol: str
     sector: str
     setup_type: str
+    secondary_setups: Optional[str] = None
     status: TradeStatus
     entry_price: float
     stop_loss: float
@@ -169,6 +171,11 @@ def save_trade_plan(
         symbol=normalize_symbol(plan.symbol),
         sector=plan.sector,
         setup_type=plan.setup_type,
+        secondary_setups=(
+            payload.secondary_setups.strip()[:200]
+            if payload.secondary_setups and payload.secondary_setups.strip()
+            else None
+        ),
         status=payload.status,
         entry_price=plan.entry_price,
         stop_loss=plan.stop_loss,

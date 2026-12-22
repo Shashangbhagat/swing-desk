@@ -55,6 +55,7 @@ class Trade(Base):
     symbol: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     sector: Mapped[str] = mapped_column(String(64), nullable=False)
     setup_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    secondary_setups: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
     status: Mapped[TradeStatus] = mapped_column(
         SAEnum(TradeStatus, native_enum=False),
         nullable=False,

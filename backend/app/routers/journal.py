@@ -39,6 +39,7 @@ class OpenTradeEnrichedOut(BaseModel):
     symbol: str
     sector: str
     setup_type: str
+    secondary_setups: Optional[str] = None
     entry_price: float
     initial_stop_loss: float
     stop_loss: float
@@ -63,6 +64,7 @@ class ClosedTradeOut(BaseModel):
     symbol: str
     sector: str
     setup_type: str
+    secondary_setups: Optional[str] = None
     status: TradeStatus
     entry_price: float
     initial_stop_loss: Optional[float] = None

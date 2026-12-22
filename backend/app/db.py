@@ -45,6 +45,7 @@ def get_db() -> Generator[Session, None, None]:
 def ensure_trades_columns() -> None:
     """Safely add SW-08 columns to an existing SQLite trades table without losing data."""
     expected_columns = {
+        "secondary_setups": "VARCHAR(200)",
         "initial_stop_loss": "FLOAT",
         "trailing_stop": "FLOAT",
         "gross_pnl": "FLOAT",

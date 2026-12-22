@@ -96,7 +96,14 @@ def calculate_trade_plan(
         resolved_sector = wl.sector if wl else "Other"
 
     clean_setup = setup_type.strip().upper() or "MANUAL"
-    if clean_setup not in ("BASE_BREAKOUT", "EMA20_PULLBACK", "MANUAL", "WATCHLIST"):
+    if clean_setup not in (
+        "VCP",
+        "GAP_UP_PULLBACK",
+        "BASE_BREAKOUT",
+        "EMA20_PULLBACK",
+        "MANUAL",
+        "WATCHLIST",
+    ):
         clean_setup = "MANUAL"
 
     settings_row = db.query(AppSettings).order_by(AppSettings.id.asc()).first()

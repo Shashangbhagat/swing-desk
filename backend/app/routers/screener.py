@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -40,11 +40,21 @@ class WatchlistSyncOut(BaseModel):
     message: str
 
 
+class SetupMatchDetailOut(BaseModel):
+    suggested_entry: float
+    suggested_stop: float
+    stop_dist_pct: float
+    meta: Optional[dict] = None
+
+
 class ScreenerCandidateOut(BaseModel):
     symbol: str
     sector: str
     in_focus_sector: bool
     setup_type: str
+    setup_types: list[str]
+    setup_count: int
+    setup_details: dict[str, SetupMatchDetailOut]
     as_of_date: date
     close: float
     day_change_pct: float
@@ -67,6 +77,7 @@ class ScreenerCandidateOut(BaseModel):
     days_to_earnings: Optional[int] = None
     is_asm_gsm: bool = False
     sector_open_count: int = 0
+    pattern_meta: Optional[dict] = None
 
 
 class MissingBarsItemOut(BaseModel):
@@ -91,6 +102,8 @@ class StockChartBarOut(BaseModel):
     low: float
     close: float
     volume: int
+    ema_9: float
+    ema_15: float
     ema_20: float
     ema_50: float
 
@@ -167,7 +180,7 @@ def delete_watchlist_item(symbol: str, db: Session = Depends(get_db)) -> dict:
 
 @router.post("/sync-bars", response_model=WatchlistSyncOut)
 def sync_bars(db: Session = Depends(get_db)) -> WatchlistSyncOut:
-    """Sync 6M daily OHLCV bars for all active watchlist symbols."""
+    """Sync 1Y daily OHLCV bars for all active watchlist symbols."""
     res = sync_watchlist_bars(db)
     return WatchlistSyncOut.model_validate(res, from_attributes=True)
 
@@ -175,6 +188,8 @@ def sync_bars(db: Session = Depends(get_db)) -> WatchlistSyncOut:
 @router.get("/scan", response_model=ScreenerScanResponse)
 def scan_setups(
     setup: str = Query(default="ALL"),
+    match_mode: Literal["ANY", "ALL"] = Query(default="ANY"),
+    min_setups: int = Query(default=1, ge=1, le=4),
     focus_only: bool = Query(default=False),
     delivery_only: bool = Query(default=False),
     min_price: float = Query(default=100.0, ge=0.0),
@@ -183,10 +198,12 @@ def scan_setups(
     hide_blocked: bool = Query(default=False),
     db: Session = Depends(get_db),
 ) -> ScreenerScanResponse:
-    """Run universal trend/liquidity filters and setup detectors across the watchlist."""
+    """Run universal trend/liquidity filters and multi-setup detectors across the watchlist."""
     res = run_screener_scan(
         db=db,
         setup=setup,
+        match_mode=match_mode,
+        min_setups=min_setups,
         focus_only=focus_only,
         delivery_only=delivery_only,
         min_price=min_price,

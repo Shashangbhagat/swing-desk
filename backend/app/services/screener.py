@@ -76,11 +76,22 @@ class WatchlistSyncResult:
 
 
 @dataclass
+class SetupMatchDetail:
+    suggested_entry: float
+    suggested_stop: float
+    stop_dist_pct: float
+    meta: Optional[dict] = None
+
+
+@dataclass
 class ScreenerCandidate:
     symbol: str
     sector: str
     in_focus_sector: bool
-    setup_type: str  # BASE_BREAKOUT | EMA20_PULLBACK | WATCHLIST
+    setup_type: str  # Primary setup: VCP | GAP_UP_PULLBACK | BASE_BREAKOUT | EMA20_PULLBACK | WATCHLIST
+    setup_types: list[str]
+    setup_count: int
+    setup_details: dict[str, SetupMatchDetail]
     as_of_date: date
     close: float
     day_change_pct: float
@@ -103,6 +114,7 @@ class ScreenerCandidate:
     days_to_earnings: Optional[int]
     is_asm_gsm: bool
     sector_open_count: int
+    pattern_meta: Optional[dict] = None
 
 
 @dataclass
@@ -120,6 +132,8 @@ class StockChartBar:
     low: float
     close: float
     volume: int
+    ema_9: float
+    ema_15: float
     ema_20: float
     ema_50: float
 
@@ -165,7 +179,7 @@ def _safe_round(val: object, digits: int = 2) -> float:
 
 def _fetch_stock_history(symbol: str) -> tuple[str, pd.DataFrame]:
     ticker = f"{symbol}.NS"
-    df = yf.Ticker(ticker).history(period="6mo", interval="1d", auto_adjust=False)
+    df = yf.Ticker(ticker).history(period="1y", interval="1d", auto_adjust=False)
     if df is None or df.empty:
         return symbol, pd.DataFrame()
     if isinstance(df.columns, pd.MultiIndex):
@@ -174,7 +188,7 @@ def _fetch_stock_history(symbol: str) -> tuple[str, pd.DataFrame]:
 
 
 def sync_watchlist_bars(db: Session) -> WatchlistSyncResult:
-    """Fetch 6M daily OHLCV bars via yfinance for active watchlist stocks and cache in daily_bars."""
+    """Fetch 1Y daily OHLCV bars via yfinance for active watchlist stocks and cache in daily_bars."""
     items = (
         db.query(WatchlistItem)
         .filter(WatchlistItem.is_active.is_(True))
@@ -283,6 +297,178 @@ def sync_watchlist_bars(db: Session) -> WatchlistSyncResult:
         total_bars=total_bars,
         message=message,
     )
+
+
+def detect_vcp(
+    df: pd.DataFrame, close: float, atr_14: float
+) -> Optional[tuple[float, float, str, dict]]:
+    """Detect Mark Minervini-style 3-leg Volatility Contraction Pattern (VCP)."""
+    if len(df) < 46:
+        return None
+
+    ema_20 = float(df["ema_20"].iloc[-1])
+    ema_50 = float(df["ema_50"].iloc[-1])
+    if not (close > ema_50 and ema_20 >= ema_50):
+        return None
+
+    if len(df) >= 200 and "ema_200" in df.columns:
+        ema_200 = float(df["ema_200"].iloc[-1])
+        if close <= ema_200:
+            return None
+
+    high_52w = float(df["high"].tail(252).max())
+    if high_52w <= 0.0 or close < high_52w * 0.75:
+        return None
+
+    leg1 = df.iloc[-46:-26]
+    leg2 = df.iloc[-26:-11]
+    leg3 = df.iloc[-11:-1]
+
+    leg1_high = float(leg1["high"].max())
+    leg1_low = float(leg1["low"].min())
+    leg2_high = float(leg2["high"].max())
+    leg2_low = float(leg2["low"].min())
+    leg3_high = float(leg3["high"].max())
+    leg3_low = float(leg3["low"].min())
+
+    if leg1_low <= 0.0 or leg2_low <= 0.0 or leg3_low <= 0.0:
+        return None
+
+    depth1 = (leg1_high - leg1_low) / leg1_low
+    depth2 = (leg2_high - leg2_low) / leg2_low
+    depth3 = (leg3_high - leg3_low) / leg3_low
+
+    if not (depth3 < depth2 and depth2 <= depth1 * 1.05 and depth3 <= 0.10):
+        return None
+
+    mean_vol_leg1 = float(leg1["volume"].mean())
+    mean_vol_leg3 = float(leg3["volume"].mean())
+    avg_vol_20d = float(df["volume"].tail(20).mean())
+
+    vol_contracted = (mean_vol_leg1 > 0 and mean_vol_leg3 < mean_vol_leg1) or (
+        avg_vol_20d > 0 and mean_vol_leg3 <= avg_vol_20d * 0.90
+    )
+    if not vol_contracted:
+        return None
+
+    major_pivot = float(df["high"].iloc[-26:-1].max())
+    if major_pivot * 0.97 <= close <= major_pivot * 1.025:
+        pivot_high = major_pivot
+    elif leg3_high * 0.97 <= close <= leg3_high * 1.025:
+        pivot_high = leg3_high
+    else:
+        return None
+
+    entry = round(pivot_high * 1.003, 2)
+    stop = round(max(leg3_low, close - 1.5 * atr_14), 2)
+    if stop >= entry:
+        stop = round(leg3_low * 0.995, 2)
+    if stop >= entry:
+        return None
+
+    vol_dryup_ratio = (
+        round(mean_vol_leg3 / mean_vol_leg1, 2)
+        if mean_vol_leg1 > 0
+        else (round(mean_vol_leg3 / avg_vol_20d, 2) if avg_vol_20d > 0 else 1.0)
+    )
+    depths_pct = [round(depth1 * 100.0, 1), round(depth2 * 100.0, 1), round(depth3 * 100.0, 1)]
+    pattern_meta = {
+        "leg_depths_pct": depths_pct,
+        "vol_dryup_ratio": _safe_round(vol_dryup_ratio, 2),
+        "pivot_high": _safe_round(pivot_high, 2),
+    }
+    note = (
+        f"VCP 3-leg contraction ({depths_pct[0]}% -> {depths_pct[1]}% -> {depths_pct[2]}%), "
+        f"vol dry-up {vol_dryup_ratio:.2f}x, pivot {pivot_high:.2f}"
+    )
+    return entry, stop, note, pattern_meta
+
+
+def detect_gap_up_pullback(
+    df: pd.DataFrame, close: float, atr_14: float
+) -> Optional[tuple[float, float, str, dict]]:
+    """Detect Episodic Pivot / >=5% gap-up followed by a bullish 9/15 EMA pullback."""
+    if len(df) < 8:
+        return None
+
+    max_k = min(15, len(df) - 2)
+    qualifying_gap: Optional[tuple[date, float, float, float]] = None
+
+    for k in range(3, max_k + 1):
+        idx = len(df) - 1 - k
+        if idx < 1:
+            break
+        row = df.iloc[idx]
+        prev_row = df.iloc[idx - 1]
+        prev_close_gap = float(prev_row["close"])
+        if prev_close_gap <= 0.0:
+            continue
+
+        gap_open = float(row["open"])
+        gap_close = float(row["close"])
+        gap_low = float(row["low"])
+        gap_open_pct = (gap_open - prev_close_gap) / prev_close_gap
+        gap_close_pct = (gap_close - prev_close_gap) / prev_close_gap
+
+        if gap_open_pct >= 0.05 and gap_close_pct >= 0.05:
+            qualifying_gap = (
+                row["trade_date"],
+                gap_low,
+                gap_open_pct,
+                gap_close_pct,
+            )
+            break
+
+    if qualifying_gap is None:
+        return None
+
+    gap_date, gap_day_low, gap_open_pct, gap_close_pct = qualifying_gap
+    if close < gap_day_low:
+        return None
+
+    latest = df.iloc[-1]
+    prev = df.iloc[-2]
+    open_px = float(latest["open"])
+    high_px = float(latest["high"])
+    low_px = float(latest["low"])
+    prev_close = float(prev["close"])
+    ema_9 = float(latest["ema_9"])
+    ema_15 = float(latest["ema_15"])
+
+    touched_9 = low_px <= ema_9 * 1.015
+    touched_15 = low_px <= ema_15 * 1.015
+    if not (touched_9 or touched_15):
+        return None
+    if close < ema_15 * 0.985:
+        return None
+    if not (close > open_px and close >= prev_close * 0.995):
+        return None
+
+    pullback_ema = (
+        "9EMA"
+        if (touched_9 and (not touched_15 or abs(low_px - ema_9) <= abs(low_px - ema_15)))
+        else "15EMA"
+    )
+
+    entry = round(high_px * 1.003, 2)
+    swing_low_5d = float(df["low"].tail(5).min())
+    stop = round(max(swing_low_5d, close - 1.5 * atr_14), 2)
+    if stop >= entry:
+        stop = round(swing_low_5d * 0.995, 2)
+    if stop >= entry:
+        return None
+
+    meta = {
+        "gap_date": gap_date.isoformat(),
+        "gap_open_pct": round(gap_open_pct * 100.0, 1),
+        "gap_close_pct": round(gap_close_pct * 100.0, 1),
+        "pullback_ema": pullback_ema,
+    }
+    note = (
+        f"Gap-Up +{meta['gap_close_pct']:.1f}% ({meta['gap_date']}) -> "
+        f"{pullback_ema} bullish pullback"
+    )
+    return entry, stop, note, meta
 
 
 def _detect_base_breakout(
@@ -403,9 +589,14 @@ def _get_bhavcopy_metrics(
     )
 
 
+VALID_SETUPS = ("VCP", "GAP_UP_PULLBACK", "BASE_BREAKOUT", "EMA20_PULLBACK")
+
+
 def run_screener_scan(
     db: Session,
     setup: str = "ALL",
+    match_mode: str = "ANY",
+    min_setups: int = 1,
     focus_only: bool = False,
     delivery_only: bool = False,
     min_price: float = 100.0,
@@ -413,10 +604,18 @@ def run_screener_scan(
     include_all: bool = False,
     hide_blocked: bool = False,
 ) -> ScreenerScanResult:
-    """Scan active watchlist stocks for Base Breakout and 20 EMA Pullback setups."""
-    setup_mode = setup.strip().upper()
-    if setup_mode not in ("ALL", "BASE_BREAKOUT", "EMA20_PULLBACK"):
-        setup_mode = "ALL"
+    """Scan active watchlist stocks for multi-setup confluence across all detectors."""
+    raw_codes = [part.strip().upper() for part in setup.split(",") if part.strip()]
+    if not raw_codes or "ALL" in raw_codes:
+        selected_setups: list[str] = list(VALID_SETUPS)
+    else:
+        selected_setups = [code for code in raw_codes if code in VALID_SETUPS]
+        if not selected_setups:
+            selected_setups = list(VALID_SETUPS)
+
+    mode = match_mode.strip().upper()
+    if mode not in ("ANY", "ALL"):
+        mode = "ANY"
 
     sector_res = compute_sector_relative_strength(db)
     focus_sector_names = [fs.name for fs in sector_res.focus_sectors]
@@ -443,7 +642,7 @@ def run_screener_scan(
             db.query(DailyBar)
             .filter(DailyBar.symbol == f"{item.symbol}.NS")
             .order_by(DailyBar.trade_date.desc())
-            .limit(150)
+            .limit(300)
             .all()
         )
         if len(bars) < 60:
@@ -469,8 +668,12 @@ def run_screener_scan(
                 "volume": [float(b.volume) for b in bars],
             }
         )
+        df["ema_9"] = df["close"].ewm(span=9, adjust=False).mean()
+        df["ema_15"] = df["close"].ewm(span=15, adjust=False).mean()
         df["ema_20"] = df["close"].ewm(span=20, adjust=False).mean()
         df["ema_50"] = df["close"].ewm(span=50, adjust=False).mean()
+        if len(df) >= 200:
+            df["ema_200"] = df["close"].ewm(span=200, adjust=False).mean()
 
         prev_close_series = df["close"].shift(1)
         tr = pd.concat(
@@ -529,38 +732,94 @@ def run_screener_scan(
         if delivery_only and delivery_spike is not True:
             continue
 
-        detected_type: Optional[str] = None
-        detected_data: Optional[tuple[float, float, str]] = None
+        matched_types: list[str] = []
+        setup_details: dict[str, SetupMatchDetail] = {}
+        notes_list: list[str] = []
+        primary_meta: Optional[dict] = None
 
-        if setup_mode in ("ALL", "BASE_BREAKOUT"):
-            res_a = _detect_base_breakout(df, close, atr_14)
-            if res_a is not None:
-                detected_type = "BASE_BREAKOUT"
-                detected_data = res_a
+        res_vcp = detect_vcp(df, close, atr_14)
+        if res_vcp is not None:
+            v_entry, v_stop, v_note, v_meta = res_vcp
+            v_dist = ((v_entry - v_stop) / v_entry) * 100.0 if v_entry > 0 else 0.0
+            matched_types.append("VCP")
+            setup_details["VCP"] = SetupMatchDetail(
+                suggested_entry=_safe_round(v_entry, 2),
+                suggested_stop=_safe_round(v_stop, 2),
+                stop_dist_pct=_safe_round(v_dist, 2),
+                meta=v_meta,
+            )
+            notes_list.append(v_note)
+            primary_meta = v_meta
 
-        if detected_data is None and setup_mode in ("ALL", "EMA20_PULLBACK"):
-            res_b = _detect_ema20_pullback(df, close, atr_14)
-            if res_b is not None:
-                detected_type = "EMA20_PULLBACK"
-                detected_data = res_b
+        res_gap = detect_gap_up_pullback(df, close, atr_14)
+        if res_gap is not None:
+            g_entry, g_stop, g_note, g_meta = res_gap
+            g_dist = ((g_entry - g_stop) / g_entry) * 100.0 if g_entry > 0 else 0.0
+            matched_types.append("GAP_UP_PULLBACK")
+            setup_details["GAP_UP_PULLBACK"] = SetupMatchDetail(
+                suggested_entry=_safe_round(g_entry, 2),
+                suggested_stop=_safe_round(g_stop, 2),
+                stop_dist_pct=_safe_round(g_dist, 2),
+                meta=g_meta,
+            )
+            notes_list.append(g_note)
 
-        if detected_data is None:
-            if not include_all:
+        res_base = _detect_base_breakout(df, close, atr_14)
+        if res_base is not None:
+            b_entry, b_stop, b_note = res_base
+            b_dist = ((b_entry - b_stop) / b_entry) * 100.0 if b_entry > 0 else 0.0
+            matched_types.append("BASE_BREAKOUT")
+            setup_details["BASE_BREAKOUT"] = SetupMatchDetail(
+                suggested_entry=_safe_round(b_entry, 2),
+                suggested_stop=_safe_round(b_stop, 2),
+                stop_dist_pct=_safe_round(b_dist, 2),
+                meta=None,
+            )
+            notes_list.append(b_note)
+
+        res_ema = _detect_ema20_pullback(df, close, atr_14)
+        if res_ema is not None:
+            e_entry, e_stop, e_note = res_ema
+            e_dist = ((e_entry - e_stop) / e_entry) * 100.0 if e_entry > 0 else 0.0
+            matched_types.append("EMA20_PULLBACK")
+            setup_details["EMA20_PULLBACK"] = SetupMatchDetail(
+                suggested_entry=_safe_round(e_entry, 2),
+                suggested_stop=_safe_round(e_stop, 2),
+                stop_dist_pct=_safe_round(e_dist, 2),
+                meta=None,
+            )
+            notes_list.append(e_note)
+
+        matched_set = set(matched_types)
+        if matched_types:
+            if mode == "ALL":
+                setup_passes = all(s in matched_set for s in selected_setups)
+            else:
+                setup_passes = any(s in matched_set for s in selected_setups)
+            if not setup_passes or len(matched_types) < min_setups:
                 continue
-            detected_type = "WATCHLIST"
+            primary_type = matched_types[0]
+            primary_detail = setup_details[primary_type]
+            suggested_entry = primary_detail.suggested_entry
+            suggested_stop = primary_detail.suggested_stop
+            stop_dist_pct = primary_detail.stop_dist_pct
+            note = " | ".join(notes_list)
+        else:
+            if not include_all or min_setups > 1:
+                continue
+            primary_type = "WATCHLIST"
+            matched_types = ["WATCHLIST"]
             high_px = float(df["high"].iloc[-1])
-            entry = round(high_px * 1.003, 2)
-            stop = round(max(1.0, close - 1.5 * atr_14), 2)
-            if stop >= entry:
-                stop = round(entry * 0.95, 2)
-            detected_data = (entry, stop, "Passed trend & liquidity filters")
-
-        suggested_entry, suggested_stop, note = detected_data
-        stop_dist_pct = (
-            ((suggested_entry - suggested_stop) / suggested_entry) * 100.0
-            if suggested_entry > 0
-            else 0.0
-        )
+            suggested_entry = round(high_px * 1.003, 2)
+            suggested_stop = round(max(1.0, close - 1.5 * atr_14), 2)
+            if suggested_stop >= suggested_entry:
+                suggested_stop = round(suggested_entry * 0.95, 2)
+            stop_dist_pct = (
+                ((suggested_entry - suggested_stop) / suggested_entry) * 100.0
+                if suggested_entry > 0
+                else 0.0
+            )
+            note = "Passed trend & liquidity filters"
 
         risk_eval = evaluate_stock_risk(
             db=db,
@@ -578,7 +837,10 @@ def run_screener_scan(
                 symbol=item.symbol,
                 sector=item.sector,
                 in_focus_sector=in_focus,
-                setup_type=detected_type or "WATCHLIST",
+                setup_type=primary_type,
+                setup_types=matched_types,
+                setup_count=len(matched_types) if primary_type != "WATCHLIST" else 0,
+                setup_details=setup_details,
                 as_of_date=latest_date,
                 close=_safe_round(close, 2),
                 day_change_pct=_safe_round(day_change_pct, 2),
@@ -601,6 +863,7 @@ def run_screener_scan(
                 days_to_earnings=risk_eval.days_to_earnings,
                 is_asm_gsm=risk_eval.is_asm_gsm,
                 sector_open_count=risk_eval.sector_open_count,
+                pattern_meta=primary_meta,
             )
         )
 
@@ -608,6 +871,7 @@ def run_screener_scan(
         key=lambda m: (
             0 if m.risk_status == "BLOCKED" else 1,
             1 if m.in_focus_sector else 0,
+            m.setup_count,
             1 if m.delivery_spike is True else 0,
             m.avg_turnover_20d_cr,
         ),
@@ -653,6 +917,8 @@ def get_stock_chart_data(
             "volume": [int(b.volume) for b in bars],
         }
     )
+    df["ema_9"] = df["close"].ewm(span=9, adjust=False).mean()
+    df["ema_15"] = df["close"].ewm(span=15, adjust=False).mean()
     df["ema_20"] = df["close"].ewm(span=20, adjust=False).mean()
     df["ema_50"] = df["close"].ewm(span=50, adjust=False).mean()
 
@@ -665,6 +931,8 @@ def get_stock_chart_data(
             low=_safe_round(row["low"], 2),
             close=_safe_round(row["close"], 2),
             volume=max(0, int(row["volume"])),
+            ema_9=_safe_round(row["ema_9"], 2),
+            ema_15=_safe_round(row["ema_15"], 2),
             ema_20=_safe_round(row["ema_20"], 2),
             ema_50=_safe_round(row["ema_50"], 2),
         )

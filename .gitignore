@@ -1,5 +1,6 @@
 # Dependencies & virtual environments
 node_modules/
+electron/node_modules/
 .node/
 .venv/
 backend/.venv/
@@ -10,8 +11,11 @@ __pycache__/
 *$py.class
 
 # Build outputs & TypeScript caches
+build/
 dist/
 frontend/dist/
+electron/release/
+SwingDesk-Windows*.zip
 *.tsbuildinfo
 
 # Local SQLite database & cached market CSVs (NSE Bhavcopy)

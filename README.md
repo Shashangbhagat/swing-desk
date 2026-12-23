@@ -38,7 +38,14 @@
 
 ## Quick Start
 
-### Windows (No Coding Required)
+### Windows Downloads (Pre-Built, Zero Setup)
+
+| Edition | Experience | Approx. Size | Artifact | How to Run |
+|---|---|---|---|---|
+| **Standalone Browser `.exe`** | Double-click opens a console window + your default browser (`http://127.0.0.1:8000`); SQLite DB persists in `data\` next to `SwingDesk.exe` | ~85 MB zipped | `SwingDesk-Windows-Standalone.zip` | Unzip and double-click `SwingDesk\SwingDesk.exe` |
+| **Desktop App Installer (Electron)** | Native Windows installer & dedicated app window (no terminal window); SQLite DB persists in `%APPDATA%\Swing Desk\data\` | ~155 MB | `SwingDesk-Setup-*.exe` | Run the installer and launch **Swing Desk** from the Start Menu or Desktop |
+
+### Windows (From Source, No Coding Required)
 
 1. Download and unzip this folder (or `git clone`).
 2. Double-click **`setup.bat`** (first time only — installs Python/Node via `winget` if needed, creates `backend\.venv`, installs dependencies, and creates a **Swing Desk** shortcut on your Desktop).

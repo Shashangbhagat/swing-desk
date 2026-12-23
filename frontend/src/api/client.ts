@@ -1,5 +1,9 @@
-const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '') ?? 'http://localhost:8000';
+const rawApiBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim();
+const API_BASE_URL = rawApiBaseUrl
+  ? rawApiBaseUrl.replace(/\/+$/, '').replace(/\/api$/, '')
+  : import.meta.env.DEV
+    ? 'http://localhost:8000'
+    : '';
 
 export interface HealthResponse {
   status: string;

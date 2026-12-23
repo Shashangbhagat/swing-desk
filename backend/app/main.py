@@ -1,13 +1,17 @@
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
+import os
+
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.config import CORS_ORIGINS
+from app.config import CORS_ORIGINS, get_frontend_dist_dir
 from app.db import (
     Base,
     SessionLocal,
@@ -132,3 +136,28 @@ def update_settings(
     db.commit()
     db.refresh(settings)
     return settings
+
+
+FRONTEND_DIST_DIR = get_frontend_dist_dir()
+if os.getenv("SWING_DESK_HEADLESS") != "1" and FRONTEND_DIST_DIR.is_dir():
+    assets_dir = FRONTEND_DIST_DIR / "assets"
+    if assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_spa(full_path: str) -> FileResponse:
+        """Serve built SPA assets and fallback to index.html for React Router routes."""
+        normalized = full_path.lstrip("/")
+        if normalized == "api" or normalized.startswith("api/"):
+            raise HTTPException(status_code=404, detail="API endpoint not found")
+
+        if normalized:
+            candidate = (FRONTEND_DIST_DIR / normalized).resolve()
+            dist_root = FRONTEND_DIST_DIR.resolve()
+            if candidate.is_file() and candidate.is_relative_to(dist_root):
+                return FileResponse(candidate)
+
+        index_file = FRONTEND_DIST_DIR / "index.html"
+        if not index_file.is_file():
+            raise HTTPException(status_code=404, detail="Frontend build not found")
+        return FileResponse(index_file)

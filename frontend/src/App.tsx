@@ -1,4 +1,4 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { BacktestPage } from './pages/BacktestPage';
 import { DataSyncPage } from './pages/DataSyncPage';
@@ -9,9 +9,12 @@ import { RegimePage } from './pages/RegimePage';
 import { ScreenerPage } from './pages/ScreenerPage';
 import { SectorsPage } from './pages/SectorsPage';
 
+const Router =
+  import.meta.env.VITE_ELECTRON === 'true' ? HashRouter : BrowserRouter;
+
 export function App() {
   return (
-    <BrowserRouter>
+    <Router>
       <Routes>
         <Route element={<Layout />}>
           <Route path="/" element={<RegimePage />} />
@@ -25,7 +28,7 @@ export function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
-    </BrowserRouter>
+    </Router>
   );
 }
 

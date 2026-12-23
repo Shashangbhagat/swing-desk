@@ -5,6 +5,11 @@ cd /d "%~dp0"
 set "REPO_ROOT=%~dp0"
 if "%REPO_ROOT:~-1%"=="\" set "REPO_ROOT=%REPO_ROOT:~0,-1%"
 
+set "NO_LAUNCH=0"
+for %%A in (%*) do (
+    if /i "%%~A"=="--no-launch" set "NO_LAUNCH=1"
+)
+
 set "PYTHON_EXE="
 set "PY_VER="
 set "NODE_EXE="
@@ -340,11 +345,13 @@ echo   [%STATUS_SHORTCUT%]       Desktop Shortcut (Swing Desk)
 echo ============================================================
 echo.
 
+if /I "%~1"=="--no-launch" exit /b 0
+if "%NO_LAUNCH%"=="1" exit /b 0
 if "%SWING_DESK_LAUNCHED_FROM_START%"=="1" exit /b 0
 
 echo Opening Swing Desk in 3 seconds...
 timeout /t 3 /nobreak >nul
-call "%REPO_ROOT%\start.bat"
+call "%~dp0start.bat"
 exit /b %ERRORLEVEL%
 
 :: ============================================================

@@ -2,64 +2,85 @@
 setlocal EnableExtensions
 cd /d "%~dp0"
 
-set "REPO_ROOT=%~dp0"
-if "%REPO_ROOT:~-1%"=="\" set "REPO_ROOT=%REPO_ROOT:~0,-1%"
+title Swing Desk - Starting...
 
-if not exist "%REPO_ROOT%\backend\.venv\Scripts\uvicorn.exe" goto :run_setup
-if not exist "%REPO_ROOT%\frontend\node_modules\.bin\vite.cmd" goto :run_setup
-goto :resolve_npm
+:: ------------------------------------------------------------
+:: 1. Refresh PATH from Windows Registry (Machine + User)
+:: ------------------------------------------------------------
+for /f "usebackq tokens=*" %%P in (`powershell -NoProfile -Command "[Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')" 2^>nul`) do (
+    if not "%%P"=="" set "PATH=%%P"
+)
 
-:run_setup
-echo First-time setup incomplete. Running setup.bat...
-set "SWING_DESK_LAUNCHED_FROM_START=1"
-call "%REPO_ROOT%\setup.bat"
-set "SWING_DESK_LAUNCHED_FROM_START="
-if errorlevel 1 exit /b 1
-if not exist "%REPO_ROOT%\backend\.venv\Scripts\uvicorn.exe" exit /b 1
-if not exist "%REPO_ROOT%\frontend\node_modules\.bin\vite.cmd" exit /b 1
+:: ------------------------------------------------------------
+:: 2. Check required runtime artifacts; run setup once if missing
+:: ------------------------------------------------------------
+set "MISSING_FILE="
+if not exist "%~dp0backend\.venv\Scripts\python.exe" set "MISSING_FILE=%~dp0backend\.venv\Scripts\python.exe"
+if not defined MISSING_FILE if not exist "%~dp0frontend\node_modules\.bin\vite.cmd" set "MISSING_FILE=%~dp0frontend\node_modules\.bin\vite.cmd"
+if not defined MISSING_FILE goto :resolve_npm
 
+echo [!] First-time setup needed (missing "%MISSING_FILE%").
+echo     Running setup.bat --no-launch...
+echo.
+call "%~dp0setup.bat" --no-launch
+if errorlevel 1 (
+    set "FAIL_MSG=setup.bat failed. Cannot start Swing Desk."
+    goto :fail_exit
+)
+
+set "MISSING_FILE="
+if not exist "%~dp0backend\.venv\Scripts\python.exe" set "MISSING_FILE=%~dp0backend\.venv\Scripts\python.exe"
+if not defined MISSING_FILE if not exist "%~dp0frontend\node_modules\.bin\vite.cmd" set "MISSING_FILE=%~dp0frontend\node_modules\.bin\vite.cmd"
+if defined MISSING_FILE (
+    set "FAIL_MSG=Required file still missing after setup: %MISSING_FILE%"
+    goto :fail_exit
+)
+
+:: ------------------------------------------------------------
+:: 3. Resolve npm.cmd and ensure Node.js is on PATH
+:: ------------------------------------------------------------
 :resolve_npm
 set "NPM_CMD="
 for /f "usebackq delims=" %%E in (`where npm.cmd 2^>nul`) do (
     if not defined NPM_CMD set "NPM_CMD=%%E"
 )
-if not defined NPM_CMD (
-    for /f "usebackq tokens=*" %%P in (`powershell -NoProfile -Command "[Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')" 2^>nul`) do (
-        if not "%%P"=="" set "PATH=%%P"
-    )
-    for /f "usebackq delims=" %%E in (`where npm.cmd 2^>nul`) do (
-        if not defined NPM_CMD set "NPM_CMD=%%E"
-    )
-)
 if not defined NPM_CMD if exist "%ProgramFiles%\nodejs\npm.cmd" set "NPM_CMD=%ProgramFiles%\nodejs\npm.cmd"
 if not defined NPM_CMD if exist "%LOCALAPPDATA%\Programs\nodejs\npm.cmd" set "NPM_CMD=%LOCALAPPDATA%\Programs\nodejs\npm.cmd"
-if not defined NPM_CMD goto :missing_npm
-
+if not defined NPM_CMD (
+    set "FAIL_MSG=npm.cmd was not found. Please run setup.bat first."
+    goto :fail_exit
+)
 for %%D in ("%NPM_CMD%") do set "PATH=%%~dpD;%PATH%"
-goto :launch
 
-:missing_npm
-echo [ERROR] npm.cmd was not found. Re-run setup.bat to install Node.js LTS.
-pause
-exit /b 1
+:: ------------------------------------------------------------
+:: 4. Clean up any old Swing Desk windows and launch fresh
+:: ------------------------------------------------------------
+taskkill /FI "WINDOWTITLE eq Swing Desk Backend*" /T /F >nul 2>&1
+taskkill /FI "WINDOWTITLE eq Swing Desk Frontend*" /T /F >nul 2>&1
 
-:launch
 echo Starting Swing Desk Backend and Frontend...
+start "Swing Desk Backend" /min /D "%~dp0backend" "%~dp0backend\.venv\Scripts\python.exe" -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+start "Swing Desk Frontend" /min /D "%~dp0frontend" "%NPM_CMD%" run dev -- --host 127.0.0.1 --port 5173
 
-pushd "%REPO_ROOT%\backend"
-start "Swing Desk Backend" /min cmd /c ".venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8000"
-popd
-
-pushd "%REPO_ROOT%\frontend"
-start "Swing Desk Frontend" /min cmd /c "npm.cmd run dev -- --host 127.0.0.1 --port 5173"
-popd
-
-timeout /t 4 /nobreak >nul
+timeout /t 5 /nobreak >nul
 start "" http://127.0.0.1:5173
 
-echo.
-echo Swing Desk is running at http://127.0.0.1:5173
-echo Leave the two minimized "Swing Desk" windows running while you trade.
-echo Double-click stop.bat when you are done.
-timeout /t 3 /nobreak >nul
+cls
+title Swing Desk - Running
+echo ========================================
+echo   Servers started!
+echo   Swing Desk is open in your browser.
+echo   Backend:  http://127.0.0.1:8000
+echo   Frontend: http://127.0.0.1:5173
+echo ========================================
+echo Keep this window open while using Swing Desk.
+echo Press any key here to stop the servers...
+pause >nul
+call "%~dp0stop.bat"
 exit /b 0
+
+:fail_exit
+echo.
+echo [ERROR] %FAIL_MSG%
+pause
+exit /b 1

@@ -1,5 +1,6 @@
 # Dependencies & virtual environments
 node_modules/
+.node/
 .venv/
 backend/.venv/
 

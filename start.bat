@@ -10,6 +10,7 @@ title Swing Desk - Starting...
 for /f "usebackq tokens=*" %%P in (`powershell -NoProfile -Command "[Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')" 2^>nul`) do (
     if not "%%P"=="" set "PATH=%%P"
 )
+if exist "%~dp0.node\node.exe" set "PATH=%~dp0.node;%PATH%"
 
 :: ------------------------------------------------------------
 :: 2. Check required runtime artifacts; run setup once if missing
@@ -36,12 +37,15 @@ if defined MISSING_FILE (
     goto :fail_exit
 )
 
+if exist "%~dp0.node\node.exe" set "PATH=%~dp0.node;%PATH%"
+
 :: ------------------------------------------------------------
 :: 3. Resolve npm.cmd and ensure Node.js is on PATH
 :: ------------------------------------------------------------
 :resolve_npm
 set "NPM_CMD="
-for /f "usebackq delims=" %%E in (`where npm.cmd 2^>nul`) do (
+if exist "%~dp0.node\npm.cmd" set "NPM_CMD=%~dp0.node\npm.cmd"
+if not defined NPM_CMD for /f "usebackq delims=" %%E in (`where npm.cmd 2^>nul`) do (
     if not defined NPM_CMD set "NPM_CMD=%%E"
 )
 if not defined NPM_CMD if exist "%ProgramFiles%\nodejs\npm.cmd" set "NPM_CMD=%ProgramFiles%\nodejs\npm.cmd"

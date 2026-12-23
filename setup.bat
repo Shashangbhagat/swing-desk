@@ -105,7 +105,7 @@ echo       [DONE] Python %PY_VER% ready ("%PYTHON_EXE%")
 set "STATUS_PY=OK"
 
 :: ------------------------------------------------------------
-:: [3/7] Node.js LTS & npm
+:: [3/7] Node.js LTS (>= 20) & npm (portable fallback in .node\)
 :: ------------------------------------------------------------
 echo.
 title Swing Desk Setup - [3/7] Checking Node.js LTS ^& npm
@@ -116,54 +116,58 @@ if defined NODE_EXE if defined NPM_CMD (
     goto :node_ready
 )
 
-call :require_online "Node.js LTS"
+echo [INFO] System Node.js is missing or older than v20. Keeping your global Node.js untouched and downloading portable Node.js LTS locally...
+call :require_online "Portable Node.js 22 LTS"
 if errorlevel 1 goto :fail_exit
 
-winget --version >nul 2>&1
-if errorlevel 1 goto :install_node_direct
-
-echo       [DOWNLOADING] Node.js LTS via winget (~30 MB, please wait)...
-echo       [INSTALLING] Running winget Node.js LTS setup (may take 30-90 seconds)...
-winget install -e --id OpenJS.NodeJS.LTS --disable-interactivity --accept-package-agreements --accept-source-agreements
-call :refresh_path
-call :detect_node
-if defined NODE_EXE if defined NPM_CMD goto :node_installed_done
-
-:install_node_direct
-echo       [DOWNLOADING] Official Node.js LTS .msi installer (~30 MB, please wait)...
-set "NODE_MSI=%TEMP%\node-lts.msi"
+echo       [DOWNLOADING] Portable Node.js 22 LTS zip (~30 MB, please wait)...
+set "NODE_ZIP=%TEMP%\node-portable.zip"
+set "NODE_EXTRACT=%TEMP%\node-portable-extract"
+set "NODE_DEST=%~dp0.node"
 set "NODE_URL="
-if exist "%NODE_MSI%" del /f /q "%NODE_MSI%" >nul 2>&1
-for /f "usebackq delims=" %%U in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "try { $idx = Invoke-RestMethod -Uri 'https://nodejs.org/dist/index.json' -UseBasicParsing; $lts = $idx | Where-Object { $_.lts -ne $false } | Select-Object -First 1; if ($lts) { Write-Output ('https://nodejs.org/dist/' + $lts.version + '/node-' + $lts.version + '-x64.msi') } else { Write-Output 'https://nodejs.org/dist/v22.14.0/node-v22.14.0-x64.msi' } } catch { Write-Output 'https://nodejs.org/dist/v22.14.0/node-v22.14.0-x64.msi' }" 2^>nul`) do (
+if exist "%NODE_ZIP%" del /f /q "%NODE_ZIP%" >nul 2>&1
+if exist "%NODE_EXTRACT%" rmdir /s /q "%NODE_EXTRACT%" >nul 2>&1
+
+for /f "usebackq delims=" %%U in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "try { $idx = Invoke-RestMethod -Uri 'https://nodejs.org/dist/index.json' -UseBasicParsing; $lts = $idx | Where-Object { $_.version -like 'v22.*' -and $_.lts -ne $false } | Select-Object -First 1; if (-not $lts) { $lts = $idx | Where-Object { $_.lts -ne $false } | Select-Object -First 1 }; if ($lts) { Write-Output ('https://nodejs.org/dist/' + $lts.version + '/node-' + $lts.version + '-win-x64.zip') } else { Write-Output 'https://nodejs.org/dist/v22.14.0/node-v22.14.0-win-x64.zip' } } catch { Write-Output 'https://nodejs.org/dist/v22.14.0/node-v22.14.0-win-x64.zip' }" 2^>nul`) do (
     if not "%%U"=="" set "NODE_URL=%%U"
 )
-if not defined NODE_URL set "NODE_URL=https://nodejs.org/dist/v22.14.0/node-v22.14.0-x64.msi"
-call :download_file "%NODE_URL%" "%NODE_MSI%"
+if not defined NODE_URL set "NODE_URL=https://nodejs.org/dist/v22.14.0/node-v22.14.0-win-x64.zip"
+
+call :download_file "%NODE_URL%" "%NODE_ZIP%"
 if errorlevel 1 (
-    echo       [FAIL] Could not download Node.js LTS installer from %NODE_URL%.
-    goto :fail_exit
-)
-echo       [INSTALLING] Installing Node.js LTS via Windows Installer (may take 30-90 seconds)...
-msiexec /i "%NODE_MSI%" /qn /norestart
-set "NODE_INST_ERR=%ERRORLEVEL%"
-if exist "%NODE_MSI%" del /f /q "%NODE_MSI%" >nul 2>&1
-if not "%NODE_INST_ERR%"=="0" if not "%NODE_INST_ERR%"=="3010" (
-    echo       [FAIL] Node.js installer exited with code %NODE_INST_ERR%.
-    goto :fail_exit
-)
-call :refresh_path
-call :detect_node
-if not defined NODE_EXE (
-    echo       [FAIL] node.exe could not be located after installation.
-    goto :fail_exit
-)
-if not defined NPM_CMD (
-    echo       [FAIL] npm.cmd could not be located after installation.
+    echo       [FAIL] Could not download portable Node.js zip from %NODE_URL%.
     goto :fail_exit
 )
 
-:node_installed_done
-echo       [DONE] Node.js %NODE_VER% ^& npm %NPM_VER% ready
+echo       [INSTALLING] Extracting portable Node.js LTS into .node\...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "try { New-Item -ItemType Directory -Force -Path $env:NODE_EXTRACT | Out-Null; Expand-Archive -Path $env:NODE_ZIP -DestinationPath $env:NODE_EXTRACT -Force; $sub = Get-ChildItem -Path $env:NODE_EXTRACT -Directory -Filter 'node-v*-win-x64' | Select-Object -First 1; if (-not $sub) { exit 2 }; if (Test-Path $env:NODE_DEST) { Remove-Item -Path $env:NODE_DEST -Recurse -Force }; Move-Item -Path $sub.FullName -Destination $env:NODE_DEST; exit 0 } catch { exit 1 }"
+set "NODE_EXT_ERR=%ERRORLEVEL%"
+if exist "%NODE_ZIP%" del /f /q "%NODE_ZIP%" >nul 2>&1
+if exist "%NODE_EXTRACT%" rmdir /s /q "%NODE_EXTRACT%" >nul 2>&1
+if not "%NODE_EXT_ERR%"=="0" (
+    echo       [FAIL] Failed to extract portable Node.js LTS into "%~dp0.node".
+    goto :fail_exit
+)
+
+set "PATH=%~dp0.node;%PATH%"
+set "NODE_EXE=%~dp0.node\node.exe"
+set "NPM_CMD=%~dp0.node\npm.cmd"
+if not exist "%NODE_EXE%" (
+    echo       [FAIL] Portable node.exe was not found in "%~dp0.node".
+    goto :fail_exit
+)
+if not exist "%NPM_CMD%" (
+    echo       [FAIL] Portable npm.cmd was not found in "%~dp0.node".
+    goto :fail_exit
+)
+"%NODE_EXE%" -e "const v=parseInt(process.versions.node.split('.')[0],10); process.exit(v>=20?0:1)" >nul 2>&1
+if errorlevel 1 (
+    echo       [FAIL] Portable Node.js version check ^(^>= 20^) failed.
+    goto :fail_exit
+)
+for /f "usebackq delims=" %%V in (`"%NODE_EXE%" -v 2^>nul`) do set "NODE_VER=%%V"
+for /f "usebackq delims=" %%V in (`call "%NPM_CMD%" -v 2^>nul`) do set "NPM_VER=%%V"
+echo       [DONE] Portable Node.js %NODE_VER% ^& npm %NPM_VER% ready in .node\
 
 :node_ready
 set "STATUS_NODE=OK"
@@ -291,15 +295,26 @@ pushd "%FE_DIR%"
 call "%NPM_CMD%" install
 set "NPM_ERR=%ERRORLEVEL%"
 popd
+if "%NPM_ERR%"=="0" if exist "%FE_DIR%\node_modules\.bin\vite.cmd" goto :frontend_install_done
+
+echo       [!] npm install failed or vite.cmd missing. Cleaning node_modules and retrying once...
+if exist "%FE_DIR%\node_modules" rmdir /s /q "%FE_DIR%\node_modules" >nul 2>&1
+if exist "%~dp0.node\npm.cmd" set "NPM_CMD=%~dp0.node\npm.cmd"
+if exist "%~dp0.node\node.exe" call :prepend_portable_node
+pushd "%FE_DIR%"
+call "%NPM_CMD%" install
+set "NPM_ERR=%ERRORLEVEL%"
+popd
 if not "%NPM_ERR%"=="0" (
-    echo       [FAIL] npm install failed with exit code %NPM_ERR%.
+    echo       [FAIL] npm install failed on retry with exit code %NPM_ERR%.
+    goto :fail_exit
+)
+if not exist "%FE_DIR%\node_modules\.bin\vite.cmd" (
+    echo       [FAIL] frontend\node_modules\.bin\vite.cmd was not found after npm install retry.
     goto :fail_exit
 )
 
-if not exist "%FE_DIR%\node_modules\.bin\vite.cmd" (
-    echo       [FAIL] frontend\node_modules\.bin\vite.cmd was not found after npm install.
-    goto :fail_exit
-)
+:frontend_install_done
 echo       [DONE] Frontend packages installed
 
 :frontend_ready
@@ -432,34 +447,63 @@ set "NODE_EXE="
 set "NODE_VER="
 set "NPM_CMD="
 set "NPM_VER="
+
+:: 1. Prefer existing portable .node\ (>= 20) if present
+if not exist "%~dp0.node\node.exe" goto :detect_system_node
+if not exist "%~dp0.node\npm.cmd" goto :detect_system_node
+"%~dp0.node\node.exe" -e "const v=parseInt(process.versions.node.split('.')[0],10); process.exit(v>=20?0:1)" >nul 2>&1
+if errorlevel 1 goto :detect_system_node
+set "PATH=%~dp0.node;%PATH%"
+set "NODE_EXE=%~dp0.node\node.exe"
+set "NPM_CMD=%~dp0.node\npm.cmd"
+goto :read_node_ver
+
+:detect_system_node
+node -e "const v=parseInt(process.versions.node.split('.')[0],10); process.exit(v>=20?0:1)" >nul 2>&1
+if errorlevel 1 goto :detect_node_paths
 for /f "usebackq delims=" %%E in (`where node.exe 2^>nul`) do (
     if not defined NODE_EXE call :try_node_candidate "%%E"
 )
-if not defined NODE_EXE if exist "%ProgramFiles%\nodejs\node.exe" call :try_node_candidate "%ProgramFiles%\nodejs\node.exe"
-if not defined NODE_EXE if exist "%LOCALAPPDATA%\Programs\nodejs\node.exe" call :try_node_candidate "%LOCALAPPDATA%\Programs\nodejs\node.exe"
-
-for /f "usebackq delims=" %%E in (`where npm.cmd 2^>nul`) do (
-    if not defined NPM_CMD call :try_npm_candidate "%%E"
-)
-if not defined NPM_CMD if exist "%ProgramFiles%\nodejs\npm.cmd" call :try_npm_candidate "%ProgramFiles%\nodejs\npm.cmd"
-if not defined NPM_CMD if exist "%LOCALAPPDATA%\Programs\nodejs\npm.cmd" call :try_npm_candidate "%LOCALAPPDATA%\Programs\nodejs\npm.cmd"
-if defined NPM_CMD for %%D in ("%NPM_CMD%") do set "PATH=%%~dpD;%PATH%"
 if defined NODE_EXE (
-    for /f "usebackq delims=" %%V in (`"%NODE_EXE%" -v 2^>nul`) do set "NODE_VER=%%V"
+    for /f "usebackq delims=" %%E in (`where npm.cmd 2^>nul`) do (
+        if not defined NPM_CMD call :try_npm_candidate "%%E"
+    )
 )
-if defined NPM_CMD (
-    for /f "usebackq delims=" %%V in (`call "%NPM_CMD%" -v 2^>nul`) do set "NPM_VER=%%V"
+if defined NODE_EXE if defined NPM_CMD goto :read_node_ver
+
+:detect_node_paths
+set "NODE_EXE="
+set "NPM_CMD="
+if exist "%ProgramFiles%\nodejs\node.exe" call :try_node_candidate "%ProgramFiles%\nodejs\node.exe"
+if not defined NODE_EXE if exist "%LOCALAPPDATA%\Programs\nodejs\node.exe" call :try_node_candidate "%LOCALAPPDATA%\Programs\nodejs\node.exe"
+if not defined NODE_EXE goto :eof
+
+for %%D in ("%NODE_EXE%") do (
+    if exist "%%~dpDnpm.cmd" call :try_npm_candidate "%%~dpDnpm.cmd"
 )
+if not defined NPM_CMD (
+    set "NODE_EXE="
+    goto :eof
+)
+
+:read_node_ver
+for %%D in ("%NPM_CMD%") do set "PATH=%%~dpD;%PATH%"
+for /f "usebackq delims=" %%V in (`"%NODE_EXE%" -v 2^>nul`) do set "NODE_VER=%%V"
+for /f "usebackq delims=" %%V in (`call "%NPM_CMD%" -v 2^>nul`) do set "NPM_VER=%%V"
 goto :eof
 
 :try_node_candidate
-"%~1" -v >nul 2>&1
+"%~1" -e "const v=parseInt(process.versions.node.split('.')[0],10); process.exit(v>=20?0:1)" >nul 2>&1
 if not errorlevel 1 set "NODE_EXE=%~1"
 goto :eof
 
 :try_npm_candidate
 call "%~1" -v >nul 2>&1
 if not errorlevel 1 set "NPM_CMD=%~1"
+goto :eof
+
+:prepend_portable_node
+set "PATH=%~dp0.node;%PATH%"
 goto :eof
 
 :check_vcredist

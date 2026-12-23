@@ -1,5 +1,5 @@
 from datetime import date
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.models import Trade, TradeStatus
+from app.services.auto_plan import run_auto_plan
 from app.services.planner import calculate_trade_plan
 from app.services.risk_flags import normalize_symbol
 
@@ -22,6 +23,7 @@ class PlannerCalculateRequest(BaseModel):
     target_price: float = Field(gt=0)
     portfolio_capital: Optional[float] = Field(default=None, gt=0)
     risk_pct: Optional[float] = Field(default=None, ge=0, le=100)
+    exit_mode: Literal["FIXED_OCO", "PARTIAL_TRAIL"] = "FIXED_OCO"
 
 
 class GttLevelsOut(BaseModel):
@@ -72,6 +74,13 @@ class PlannerCalculateResponse(BaseModel):
     breakeven_1r_price: float
     trail_2r_price: float
     gtt_levels: GttLevelsOut
+    exit_mode: str
+    tp1_qty: int
+    runner_qty: int
+    tp1_price: float
+    trail_ema: int
+    leg1_gtt_copy: Optional[str] = None
+    leg2_gtt_copy: Optional[str] = None
     checks: list[PlannerRuleCheckOut]
     overall_status: str
 
@@ -98,6 +107,12 @@ class PlannedTradeOut(BaseModel):
     initial_stop_loss: Optional[float] = None
     target_price: float
     quantity: int
+    exit_mode: str = "FIXED_OCO"
+    partial_exit_qty: Optional[int] = None
+    partial_exit_price: Optional[float] = None
+    partial_exit_date: Optional[str] = None
+    remaining_qty: Optional[int] = None
+    trail_ema: int = 20
     exit_price: Optional[float] = None
     charges: float
     entry_date: date
@@ -110,6 +125,71 @@ class OpenPlannedTradeRequest(BaseModel):
     quantity: Optional[int] = Field(default=None, ge=1)
     entry_date: Optional[date] = None
     notes: Optional[str] = None
+
+
+class AutoPlanRequest(BaseModel):
+    dry_run: bool = True
+    max_new_plans: int = Field(default=2, ge=1, le=6)
+    default_rr: float = Field(default=2.5, ge=1.5, le=10.0)
+    require_focus_sector: bool = True
+    require_delivery_spike: bool = False
+    use_backtest_profile: bool = True
+    auto_select_exit_mode: bool = True
+
+
+class AutoPlanSelectedItemOut(BaseModel):
+    symbol: str
+    sector: str
+    setup_type: str
+    setup_types: list[str]
+    secondary_setups: Optional[str] = None
+    entry_price: float
+    stop_loss: float
+    target_price: float
+    quantity: int
+    position_value: float
+    capital_allocation_pct: float
+    actual_rupee_risk: float
+    actual_rupee_reward: float
+    rr_ratio: float
+    stop_dist_pct: float
+    delivery_spike: Optional[bool] = None
+    sector_rs_rank: int
+    note: str
+    rs_vs_nifty: Optional[float] = None
+    rs_vs_sector: Optional[float] = None
+    rs_percentile: Optional[int] = None
+    chosen_exit_mode: str = "FIXED_OCO"
+    backtest_status: Optional[str] = None
+    backtest_expectancy_r: Optional[float] = None
+
+
+class AutoPlanSkippedItemOut(BaseModel):
+    symbol: str
+    sector: str
+    setup_types: list[str]
+    code: str
+    reason: str
+    rs_vs_nifty: Optional[float] = None
+    rs_vs_sector: Optional[float] = None
+    rs_percentile: Optional[int] = None
+    chosen_exit_mode: str = "FIXED_OCO"
+    backtest_status: Optional[str] = None
+    backtest_expectancy_r: Optional[float] = None
+
+
+class AutoPlanResponse(BaseModel):
+    status: str
+    message: str
+    dry_run: bool
+    regime_status: str
+    allowed_risk_pct: float
+    remaining_slots: int
+    selected: list[AutoPlanSelectedItemOut]
+    skipped: list[AutoPlanSkippedItemOut]
+    saved_trade_ids: list[int]
+    backtest_profile_used: bool = False
+    backtest_generated_at: Optional[str] = None
 
 
 @router.post("/calculate", response_model=PlannerCalculateResponse)
@@ -128,6 +208,7 @@ def preview_trade_plan(
             target_price=payload.target_price,
             portfolio_capital=payload.portfolio_capital,
             risk_pct=payload.risk_pct,
+            exit_mode=payload.exit_mode,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -156,6 +237,7 @@ def save_trade_plan(
             target_price=payload.target_price,
             portfolio_capital=payload.portfolio_capital,
             risk_pct=payload.risk_pct,
+            exit_mode=payload.exit_mode,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -183,6 +265,9 @@ def save_trade_plan(
         trailing_stop=plan.stop_loss,
         target_price=plan.target_price,
         quantity=qty,
+        exit_mode=plan.exit_mode,
+        remaining_qty=qty,
+        trail_ema=plan.trail_ema,
         charges=0.0,
         entry_date=payload.entry_date or date.today(),
         notes=payload.notes.strip() if payload.notes and payload.notes.strip() else None,
@@ -230,6 +315,10 @@ def open_planned_trade(
         trade.entry_price = round(payload.entry_price, 2)
     if payload.quantity is not None:
         trade.quantity = payload.quantity
+        if trade.partial_exit_qty is None:
+            trade.remaining_qty = payload.quantity
+    if trade.remaining_qty is None:
+        trade.remaining_qty = trade.quantity
     if payload.entry_date is not None:
         trade.entry_date = payload.entry_date
     if payload.notes is not None:
@@ -261,3 +350,21 @@ def delete_planned_trade(trade_id: int, db: Session = Depends(get_db)) -> dict:
     db.delete(trade)
     db.commit()
     return {"deleted": trade_id}
+
+
+@router.post("/auto-plan", response_model=AutoPlanResponse)
+def auto_plan_trades(
+    payload: AutoPlanRequest, db: Session = Depends(get_db)
+) -> AutoPlanResponse:
+    """Preview or queue rule-enforced PLANNED trades from top screener setups."""
+    res = run_auto_plan(
+        db=db,
+        dry_run=payload.dry_run,
+        max_new_plans=payload.max_new_plans,
+        default_rr=payload.default_rr,
+        require_focus_sector=payload.require_focus_sector,
+        require_delivery_spike=payload.require_delivery_spike,
+        use_backtest_profile=payload.use_backtest_profile,
+        auto_select_exit_mode=payload.auto_select_exit_mode,
+    )
+    return AutoPlanResponse.model_validate(res, from_attributes=True)

@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from datetime import date
 import math
-from typing import Optional
+from typing import Literal, Optional
 
 from sqlalchemy.orm import Session
 
@@ -60,6 +60,13 @@ class TradePlanResult:
     breakeven_1r_price: float
     trail_2r_price: float
     gtt_levels: GttLevels
+    exit_mode: str
+    tp1_qty: int
+    runner_qty: int
+    tp1_price: float
+    trail_ema: int
+    leg1_gtt_copy: Optional[str]
+    leg2_gtt_copy: Optional[str]
     checks: list[PlannerRuleCheck]
     overall_status: str  # READY | CAUTION | BLOCKED
 
@@ -74,6 +81,7 @@ def calculate_trade_plan(
     setup_type: str = "MANUAL",
     portfolio_capital: Optional[float] = None,
     risk_pct: Optional[float] = None,
+    exit_mode: Literal["FIXED_OCO", "PARTIAL_TRAIL"] = "FIXED_OCO",
 ) -> TradePlanResult:
     """Validate Rulebook Step 5 & 6 constraints, compute share quantity and Zerodha GTT levels."""
     clean_symbol = normalize_symbol(symbol)
@@ -367,6 +375,45 @@ def calculate_trade_plan(
             )
         )
 
+    clean_exit_mode = (
+        "PARTIAL_TRAIL" if str(exit_mode).strip().upper() == "PARTIAL_TRAIL" else "FIXED_OCO"
+    )
+    trail_ema = 9 if clean_setup == "GAP_UP_PULLBACK" else 20
+    tp1_price = round(entry_price + 2.0 * risk_per_share, 2)
+
+    if clean_exit_mode == "PARTIAL_TRAIL":
+        if recommended_qty == 1:
+            tp1_qty = 1
+            runner_qty = 0
+            checks.append(
+                PlannerRuleCheck(
+                    code="PARTIAL_SPLIT",
+                    status="WARN",
+                    label="Position Split (1 share)",
+                    detail="Recommended qty is 1 share — too small to split 50/50; Leg 1 takes 100%.",
+                )
+            )
+        else:
+            tp1_qty = recommended_qty // 2
+            runner_qty = recommended_qty - tp1_qty
+
+        tp1_trigger = round(tp1_price * 0.998, 2)
+        leg1_gtt_copy: Optional[str] = (
+            f"Leg 1 (50% @ +2R) · {clean_symbol}: Sell {tp1_qty} OCO | "
+            f"SL Trig ₹{gtt_levels.sl_trigger:.2f} / Lim ₹{gtt_levels.sl_limit:.2f} | "
+            f"Target Trig ₹{tp1_trigger:.2f} / Lim ₹{tp1_price:.2f}"
+        )
+        leg2_gtt_copy: Optional[str] = (
+            f"Leg 2 (Runner) · {clean_symbol}: {runner_qty} qty | "
+            f"Initial SL ₹{round(stop_loss, 2):.2f}; after Leg 1 fills, move SL to "
+            f"Breakeven ₹{round(entry_price, 2):.2f} and trail daily close < {trail_ema} EMA"
+        )
+    else:
+        tp1_qty = recommended_qty
+        runner_qty = 0
+        leg1_gtt_copy = None
+        leg2_gtt_copy = None
+
     if any(c.status == "FAIL" for c in checks):
         overall_status = "BLOCKED"
     elif any(c.status == "WARN" for c in checks):
@@ -405,6 +452,13 @@ def calculate_trade_plan(
         breakeven_1r_price=breakeven_1r_price,
         trail_2r_price=trail_2r_price,
         gtt_levels=gtt_levels,
+        exit_mode=clean_exit_mode,
+        tp1_qty=tp1_qty,
+        runner_qty=runner_qty,
+        tp1_price=tp1_price,
+        trail_ema=trail_ema,
+        leg1_gtt_copy=leg1_gtt_copy,
+        leg2_gtt_copy=leg2_gtt_copy,
         checks=checks,
         overall_status=overall_status,
     )

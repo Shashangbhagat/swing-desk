@@ -17,6 +17,7 @@ from app.db import (
     get_db,
 )
 from app.models import AppSettings, utc_now
+from app.routers.backtest import router as backtest_router
 from app.routers.data import router as data_router
 from app.routers.journal import router as journal_router
 from app.routers.planner import router as planner_router
@@ -72,6 +73,7 @@ app.include_router(screener_router)
 app.include_router(risk_router)
 app.include_router(planner_router)
 app.include_router(journal_router)
+app.include_router(backtest_router)
 
 
 class HealthResponse(BaseModel):

@@ -95,6 +95,18 @@ export function JournalPage() {
   );
   const [chartTrade, setChartTrade] = useState<OpenTradeEnriched | null>(null);
 
+  // Partial exit modal
+  const [partialTrade, setPartialTrade] = useState<OpenTradeEnriched | null>(
+    null,
+  );
+  const [partialQty, setPartialQty] = useState('');
+  const [partialPrice, setPartialPrice] = useState('');
+  const [partialDate, setPartialDate] = useState(() =>
+    new Date().toISOString().slice(0, 10),
+  );
+  const [partialSaving, setPartialSaving] = useState(false);
+  const [partialError, setPartialError] = useState<string | null>(null);
+
   // Closed trades filters
   const [filterSetup, setFilterSetup] = useState('');
   const [filterSector, setFilterSector] = useState('');
@@ -153,6 +165,53 @@ export function JournalPage() {
       );
     } finally {
       setTrailSaving(false);
+    }
+  };
+
+  const startPartialExit = (trade: OpenTradeEnriched) => {
+    const defaultHalf = Math.max(1, Math.floor(trade.quantity / 2));
+    const twoRPrice =
+      trade.entry_price + 2 * (trade.entry_price - trade.initial_stop_loss);
+    const suggestedPrice =
+      trade.current_price > trade.entry_price ? trade.current_price : twoRPrice;
+    setPartialTrade(trade);
+    setPartialQty(String(defaultHalf));
+    setPartialPrice(String(Math.round(suggestedPrice * 100) / 100));
+    setPartialDate(new Date().toISOString().slice(0, 10));
+    setPartialError(null);
+  };
+
+  const handleConfirmPartialExit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!partialTrade) return;
+    const qtyNum = Number(partialQty);
+    const priceNum = Number(partialPrice);
+    if (!Number.isInteger(qtyNum) || qtyNum <= 0 || qtyNum >= partialTrade.quantity) {
+      setPartialError(
+        `Qty must be between 1 and ${partialTrade.quantity - 1}.`,
+      );
+      return;
+    }
+    if (!Number.isFinite(priceNum) || priceNum <= 0) {
+      setPartialError('Fill price must be positive.');
+      return;
+    }
+    setPartialSaving(true);
+    setPartialError(null);
+    try {
+      await apiClient.recordPartialExit(partialTrade.id, {
+        partial_exit_qty: qtyNum,
+        partial_exit_price: priceNum,
+        partial_exit_date: partialDate,
+      });
+      setPartialTrade(null);
+      await loadAll(true);
+    } catch (err: unknown) {
+      setPartialError(
+        err instanceof Error ? err.message : 'Failed to book partial exit',
+      );
+    } finally {
+      setPartialSaving(false);
     }
   };
 
@@ -491,6 +550,24 @@ export function JournalPage() {
                               +{trade.secondary_setups}
                             </div>
                           )}
+                          {trade.exit_mode === 'PARTIAL_TRAIL' && (
+                            <div className="mt-1 flex flex-wrap items-center gap-1 font-sans">
+                              <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-300">
+                                2-Part · {trade.trail_ema} EMA
+                                {trade.trail_ema_value !== null
+                                  ? `: ₹${trade.trail_ema_value.toFixed(2)}`
+                                  : ''}
+                              </span>
+                              {trade.partial_exit_qty !== null &&
+                                trade.partial_exit_price !== null && (
+                                  <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                                    50% Booked @ ₹
+                                    {trade.partial_exit_price.toFixed(2)} ·
+                                    Runner: {trade.remaining_qty} qty
+                                  </span>
+                                )}
+                            </div>
+                          )}
                           {trade.setup_type === 'GAP_UP_PULLBACK' && (
                             <div className="mt-1 inline-block rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-sans text-[10px] text-amber-200">
                               Trail SL to candle low after close below 9 EMA
@@ -498,7 +575,19 @@ export function JournalPage() {
                           )}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-slate-200">
-                          {trade.quantity}
+                          {trade.partial_exit_qty !== null ? (
+                            <div>
+                              <span className="font-semibold">
+                                {trade.remaining_qty}
+                              </span>
+                              <span className="text-[10px] text-slate-500">
+                                {' '}
+                                / {trade.quantity}
+                              </span>
+                            </div>
+                          ) : (
+                            trade.quantity
+                          )}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-slate-200">
                           {formatInr(trade.entry_price, 2)}
@@ -555,12 +644,22 @@ export function JournalPage() {
                           </div>
                         </td>
                         <td className="whitespace-nowrap px-4 py-3">
-                          <span
-                            title={`Breakeven w/ buffer: ₹${trade.breakeven_price.toFixed(2)}`}
-                            className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold ${sig.className}`}
-                          >
-                            {sig.label}
-                          </span>
+                          <div className="flex flex-col items-start gap-1">
+                            <span
+                              title={`Breakeven w/ buffer: ₹${trade.breakeven_price.toFixed(2)}`}
+                              className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold ${sig.className}`}
+                            >
+                              {sig.label}
+                            </span>
+                            {trade.trail_alert && (
+                              <span
+                                title={`Latest close ₹${trade.latest_close?.toFixed(2)} < ${trade.trail_ema} EMA ₹${trade.trail_ema_value?.toFixed(2)}`}
+                                className="inline-flex rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-300"
+                              >
+                                TRAIL EXIT (&lt;{trade.trail_ema} EMA)
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="whitespace-nowrap px-4 py-3 text-right">
                           <div className="inline-flex items-center gap-2">
@@ -605,6 +704,17 @@ export function JournalPage() {
                                 >
                                   Trail Stop
                                 </button>
+                                {trade.exit_mode === 'PARTIAL_TRAIL' &&
+                                  trade.partial_exit_qty === null &&
+                                  trade.quantity > 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => startPartialExit(trade)}
+                                      className="rounded-lg border border-sky-500/35 bg-sky-500/15 px-2.5 py-1 text-[11px] font-medium text-sky-300 transition hover:bg-sky-500/25"
+                                    >
+                                      Book 50% @ +2R
+                                    </button>
+                                  )}
                                 <button
                                   type="button"
                                   onClick={() => setClosingTrade(trade)}
@@ -924,6 +1034,108 @@ export function JournalPage() {
         onClose={() => setClosingTrade(null)}
         onClosed={() => void loadAll(true)}
       />
+
+      {partialTrade && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="partial-exit-modal-title"
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-800 bg-slate-900 p-5 shadow-2xl">
+            <h2
+              id="partial-exit-modal-title"
+              className="text-base font-semibold text-slate-100"
+            >
+              Book 50% @ +2R · {partialTrade.symbol}
+            </h2>
+            <p className="mt-1 text-xs text-slate-400">
+              Recording Leg 1 automatically raises your active stop-loss to
+              Breakeven (₹{partialTrade.entry_price.toFixed(2)}).
+            </p>
+
+            <form onSubmit={handleConfirmPartialExit} className="mt-4 space-y-3.5">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="partial-qty"
+                    className="mb-1 block text-xs font-medium text-slate-300"
+                  >
+                    Leg 1 Qty (of {partialTrade.quantity})
+                  </label>
+                  <input
+                    id="partial-qty"
+                    type="number"
+                    min="1"
+                    max={partialTrade.quantity - 1}
+                    value={partialQty}
+                    onChange={(e) => setPartialQty(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm tabular-nums text-slate-100 outline-none focus:border-sky-500"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="partial-price"
+                    className="mb-1 block text-xs font-medium text-slate-300"
+                  >
+                    Fill Price (₹)
+                  </label>
+                  <input
+                    id="partial-price"
+                    type="number"
+                    step="any"
+                    min="0.05"
+                    value={partialPrice}
+                    onChange={(e) => setPartialPrice(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm tabular-nums text-slate-100 outline-none focus:border-sky-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="partial-date"
+                  className="mb-1 block text-xs font-medium text-slate-300"
+                >
+                  Fill Date
+                </label>
+                <input
+                  id="partial-date"
+                  type="date"
+                  value={partialDate}
+                  onChange={(e) => setPartialDate(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm tabular-nums text-slate-100 outline-none focus:border-sky-500"
+                />
+              </div>
+
+              {partialError && (
+                <div className="flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{partialError}</span>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 border-t border-slate-800 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setPartialTrade(null)}
+                  className="rounded-lg border border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={partialSaving}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-sky-400 disabled:opacity-50"
+                >
+                  {partialSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  Confirm Partial Exit
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       <StockChartModal
         symbol={chartTrade?.symbol ?? null}

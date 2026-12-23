@@ -15,15 +15,18 @@ import {
   ShieldAlert,
   ShieldCheck,
   ShieldMinus,
+  Sparkles,
   Trash2,
   XCircle,
 } from 'lucide-react';
 import {
   apiClient,
+  type ExitMode,
   type PlannedTrade,
   type PlannerCalculateResponse,
 } from '../api/client';
 import type { LayoutOutletContext } from '../components/Layout';
+import { AutoPlanModal } from '../components/AutoPlanModal';
 import { StockChartModal } from '../components/StockChartModal';
 
 const SECTOR_OPTIONS = [
@@ -108,6 +111,7 @@ export function PlannerPage() {
   const [targetPrice, setTargetPrice] = useState(initialHydration.targetPrice);
   const [portfolioCapital, setPortfolioCapital] = useState('');
   const [riskPct, setRiskPct] = useState('');
+  const [exitMode, setExitMode] = useState<ExitMode>('FIXED_OCO');
   const [notes, setNotes] = useState('');
 
   const [plan, setPlan] = useState<PlannerCalculateResponse | null>(null);
@@ -118,6 +122,7 @@ export function PlannerPage() {
   const [saveBanner, setSaveBanner] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [copiedGtt, setCopiedGtt] = useState(false);
+  const [copiedLeg, setCopiedLeg] = useState<'leg1' | 'leg2' | null>(null);
 
   const [plannedTrades, setPlannedTrades] = useState<PlannedTrade[]>([]);
   const [loadingQueue, setLoadingQueue] = useState(true);
@@ -126,6 +131,7 @@ export function PlannerPage() {
   const [fillQty, setFillQty] = useState('');
   const [queueBusyId, setQueueBusyId] = useState<number | null>(null);
   const [showChart, setShowChart] = useState(false);
+  const [showAutoPlanModal, setShowAutoPlanModal] = useState(false);
 
   // Sync defaults from Settings & Regime on mount
   useEffect(() => {
@@ -220,6 +226,7 @@ export function PlannerPage() {
           riskPct !== '' && Number.isFinite(rPct) && rPct >= 0
             ? rPct
             : undefined,
+        exit_mode: exitMode,
       });
       setPlan(res);
     } catch (err: unknown) {
@@ -238,6 +245,7 @@ export function PlannerPage() {
     targetPrice,
     portfolioCapital,
     riskPct,
+    exitMode,
   ]);
 
   useEffect(() => {
@@ -277,12 +285,25 @@ export function PlannerPage() {
       `OCO Stop-Loss: Trigger ₹${gtt.sl_trigger.toFixed(2)} | Limit ₹${gtt.sl_limit.toFixed(2)} (-${plan.stop_distance_pct.toFixed(2)}%)`,
       `OCO Target: Trigger ₹${gtt.target_trigger.toFixed(2)} | Limit ₹${gtt.target_limit.toFixed(2)} (1:${plan.rr_ratio.toFixed(2)} R:R)`,
       `Milestones: +1R Breakeven ₹${plan.breakeven_1r_price.toFixed(2)} | +2R Trail ₹${plan.trail_2r_price.toFixed(2)}`,
+      ...(plan.exit_mode === 'PARTIAL_TRAIL' && plan.leg1_gtt_copy && plan.leg2_gtt_copy
+        ? ['', plan.leg1_gtt_copy, plan.leg2_gtt_copy]
+        : []),
     ].join('\n');
 
     try {
       await navigator.clipboard.writeText(summaryText);
       setCopiedGtt(true);
       window.setTimeout(() => setCopiedGtt(false), 2000);
+    } catch {
+      // Clipboard blocked in non-HTTPS contexts; ignore silently
+    }
+  };
+
+  const handleCopyLegText = async (leg: 'leg1' | 'leg2', text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedLeg(leg);
+      window.setTimeout(() => setCopiedLeg(null), 2000);
     } catch {
       // Clipboard blocked in non-HTTPS contexts; ignore silently
     }
@@ -304,6 +325,7 @@ export function PlannerPage() {
         target_price: plan.target_price,
         portfolio_capital: plan.portfolio_capital,
         risk_pct: plan.risk_pct,
+        exit_mode: exitMode,
         quantity: plan.recommended_qty,
         status: 'PLANNED',
         notes: notes.trim() || undefined,
@@ -412,26 +434,37 @@ export function PlannerPage() {
           </p>
         </div>
 
-        {plan && (
-          <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs">
-            <span className="text-slate-400">Regime:</span>
-            <span
-              className={`font-semibold ${
-                plan.regime_status === 'GREEN'
-                  ? 'text-emerald-400'
-                  : plan.regime_status === 'YELLOW'
-                    ? 'text-amber-300'
-                    : 'text-rose-400'
-              }`}
-            >
-              {plan.regime_status} ({plan.regime_label})
-            </span>
-            <span className="text-slate-600">|</span>
-            <span className="tabular-nums text-slate-300">
-              Open: {plan.open_positions_count}/{plan.max_open_positions}
-            </span>
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setShowAutoPlanModal(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            Auto-Plan Top Setups
+          </button>
+
+          {plan && (
+            <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs">
+              <span className="text-slate-400">Regime:</span>
+              <span
+                className={`font-semibold ${
+                  plan.regime_status === 'GREEN'
+                    ? 'text-emerald-400'
+                    : plan.regime_status === 'YELLOW'
+                      ? 'text-amber-300'
+                      : 'text-rose-400'
+                }`}
+              >
+                {plan.regime_status} ({plan.regime_label})
+              </span>
+              <span className="text-slate-600">|</span>
+              <span className="tabular-nums text-slate-300">
+                Open: {plan.open_positions_count}/{plan.max_open_positions}
+              </span>
+            </div>
+          )}
+        </div>
       </div>
 
       {saveBanner && (
@@ -652,6 +685,40 @@ export function PlannerPage() {
                   onChange={(e) => setRiskPct(e.target.value)}
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm tabular-nums text-slate-100 outline-none focus:border-emerald-500"
                 />
+              </div>
+            </div>
+
+            {/* Exit Mode Segmented Toggle */}
+            <div className="border-t border-slate-800/80 pt-4">
+              <div className="mb-1.5 flex items-center justify-between text-xs font-medium text-slate-300">
+                <span>Exit Strategy</span>
+                <span className="text-[11px] font-normal text-slate-500">
+                  Trail EMA: {setupType === 'GAP_UP_PULLBACK' ? '9 EMA' : '20 EMA'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 rounded-lg border border-slate-700 bg-slate-950 p-1">
+                <button
+                  type="button"
+                  onClick={() => setExitMode('FIXED_OCO')}
+                  className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
+                    exitMode === 'FIXED_OCO'
+                      ? 'bg-emerald-500/15 text-emerald-300'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Fixed OCO Target
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExitMode('PARTIAL_TRAIL')}
+                  className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
+                    exitMode === 'PARTIAL_TRAIL'
+                      ? 'bg-sky-500/15 text-sky-300'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  2-Part Exit (50% @ +2R + Trail)
+                </button>
               </div>
             </div>
 
@@ -972,6 +1039,94 @@ export function PlannerPage() {
                     </div>
                   </div>
                 </div>
+
+                {plan.exit_mode === 'PARTIAL_TRAIL' && (
+                  <div className="mt-3 grid gap-3 border-t border-slate-800/80 pt-3 sm:grid-cols-2 text-xs">
+                    <div className="rounded-lg border border-sky-500/30 bg-slate-900/80 p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-sky-300">
+                          Leg 1 (50% @ +2R) · {plan.tp1_qty} qty
+                        </span>
+                        {plan.leg1_gtt_copy && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleCopyLegText('leg1', plan.leg1_gtt_copy!)
+                            }
+                            className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-950 px-2 py-0.5 text-[10px] text-slate-300 hover:bg-slate-800"
+                          >
+                            {copiedLeg === 'leg1' ? (
+                              <>
+                                <Check className="h-3 w-3 text-emerald-400" />
+                                Copied
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3 w-3" />
+                                Copy Leg 1
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
+                      <p className="mt-1.5 text-[11px] text-slate-300 tabular-nums">
+                        Sell <strong className="text-slate-100">{plan.tp1_qty}</strong>{' '}
+                        OCO · SL{' '}
+                        <strong className="text-rose-300">
+                          {formatInr(plan.stop_loss, 2)}
+                        </strong>{' '}
+                        · +2R Target{' '}
+                        <strong className="text-emerald-300">
+                          {formatInr(plan.tp1_price, 2)}
+                        </strong>
+                      </p>
+                    </div>
+
+                    <div className="rounded-lg border border-amber-500/30 bg-slate-900/80 p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-amber-300">
+                          Leg 2 (50% Runner) · {plan.runner_qty} qty
+                        </span>
+                        {plan.leg2_gtt_copy && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleCopyLegText('leg2', plan.leg2_gtt_copy!)
+                            }
+                            className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-950 px-2 py-0.5 text-[10px] text-slate-300 hover:bg-slate-800"
+                          >
+                            {copiedLeg === 'leg2' ? (
+                              <>
+                                <Check className="h-3 w-3 text-emerald-400" />
+                                Copied
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3 w-3" />
+                                Copy Leg 2
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
+                      <p className="mt-1.5 text-[11px] text-slate-300 tabular-nums">
+                        Initial SL{' '}
+                        <strong className="text-rose-300">
+                          {formatInr(plan.stop_loss, 2)}
+                        </strong>{' '}
+                        → move to Breakeven{' '}
+                        <strong className="text-slate-100">
+                          {formatInr(plan.entry_price, 2)}
+                        </strong>{' '}
+                        after Leg 1 fills &amp; trail close &lt;{' '}
+                        <strong className="text-amber-200">
+                          {plan.trail_ema} EMA
+                        </strong>
+                        .
+                      </p>
+                    </div>
+                  </div>
+                )}
               </div>
             </>
           )}
@@ -1049,7 +1204,12 @@ export function PlannerPage() {
                         </div>
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 font-mono text-[11px] text-slate-300">
-                        {trade.setup_type}
+                        <div>{trade.setup_type}</div>
+                        {trade.exit_mode === 'PARTIAL_TRAIL' && (
+                          <span className="mt-0.5 inline-block rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 font-sans text-[10px] text-sky-300">
+                            2-Part · {trade.trail_ema} EMA
+                          </span>
+                        )}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-right font-semibold tabular-nums text-slate-100">
                         {isEditing ? (
@@ -1160,6 +1320,15 @@ export function PlannerPage() {
             : undefined
         }
         onClose={() => setShowChart(false)}
+      />
+
+      <AutoPlanModal
+        isOpen={showAutoPlanModal}
+        onClose={() => setShowAutoPlanModal(false)}
+        onQueued={() => {
+          void loadPlannedTrades();
+          void runCalculate();
+        }}
       />
     </div>
   );

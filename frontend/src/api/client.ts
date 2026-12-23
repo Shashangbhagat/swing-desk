@@ -265,6 +265,8 @@ export interface AsmGsmUploadResponse {
   message: string;
 }
 
+export type ExitMode = 'FIXED_OCO' | 'PARTIAL_TRAIL';
+
 export interface PlannerCalculateRequest {
   symbol: string;
   sector?: string;
@@ -274,6 +276,7 @@ export interface PlannerCalculateRequest {
   target_price: number;
   portfolio_capital?: number;
   risk_pct?: number;
+  exit_mode?: ExitMode;
 }
 
 export interface GttLevels {
@@ -323,6 +326,13 @@ export interface PlannerCalculateResponse {
   breakeven_1r_price: number;
   trail_2r_price: number;
   gtt_levels: GttLevels;
+  exit_mode: ExitMode | string;
+  tp1_qty: number;
+  runner_qty: number;
+  tp1_price: number;
+  trail_ema: number;
+  leg1_gtt_copy: string | null;
+  leg2_gtt_copy: string | null;
   checks: PlannerRuleCheck[];
   overall_status: 'READY' | 'CAUTION' | 'BLOCKED' | string;
 }
@@ -346,6 +356,12 @@ export interface PlannedTrade {
   stop_loss: number;
   target_price: number;
   quantity: number;
+  exit_mode: ExitMode | string;
+  partial_exit_qty: number | null;
+  partial_exit_price: number | null;
+  partial_exit_date: string | null;
+  remaining_qty: number | null;
+  trail_ema: number;
   exit_price: number | null;
   charges: number;
   entry_date: string;
@@ -358,6 +374,73 @@ export interface OpenPlannedTradeRequest {
   quantity?: number;
   entry_date?: string;
   notes?: string;
+}
+
+export interface AutoPlanRequest {
+  dry_run?: boolean;
+  max_new_plans?: number;
+  default_rr?: number;
+  require_focus_sector?: boolean;
+  require_delivery_spike?: boolean;
+  use_backtest_profile?: boolean;
+  auto_select_exit_mode?: boolean;
+}
+
+export interface AutoPlanSelectedItem {
+  symbol: string;
+  sector: string;
+  setup_type: string;
+  setup_types: string[];
+  secondary_setups: string | null;
+  entry_price: number;
+  stop_loss: number;
+  target_price: number;
+  quantity: number;
+  position_value: number;
+  capital_allocation_pct: number;
+  actual_rupee_risk: number;
+  actual_rupee_reward: number;
+  rr_ratio: number;
+  stop_dist_pct: number;
+  delivery_spike: boolean | null;
+  sector_rs_rank: number;
+  note: string;
+  rs_vs_nifty: number | null;
+  rs_vs_sector: number | null;
+  rs_percentile: number | null;
+  chosen_exit_mode: ExitMode | string;
+  backtest_status: 'ALLOW' | 'LOW_SAMPLE' | 'BLOCK' | string | null;
+  backtest_expectancy_r: number | null;
+}
+
+export interface AutoPlanSkippedItem {
+  symbol: string;
+  sector: string;
+  setup_types: string[];
+  code: string;
+  reason: string;
+  rs_vs_nifty: number | null;
+  rs_vs_sector: number | null;
+  rs_percentile: number | null;
+}
+
+export interface AutoPlanResponse {
+  status:
+    | 'OK'
+    | 'BLOCKED_BY_BREAKER'
+    | 'BLOCKED_BY_REGIME'
+    | 'MAX_POSITIONS_REACHED'
+    | string;
+  message: string;
+  dry_run: boolean;
+  regime_status: string;
+  allowed_risk_pct: number;
+  remaining_slots: number;
+  selected: AutoPlanSelectedItem[];
+  skipped: AutoPlanSkippedItem[];
+  saved_trade_ids: number[];
+  backtest_profile_used: boolean;
+  backtest_generated_at: string | null;
 }
 
 export interface ChargesBreakdown {
@@ -387,6 +470,15 @@ export interface OpenTradeEnriched {
   quantity: number;
   entry_date: string;
   notes: string | null;
+  exit_mode: ExitMode | string;
+  partial_exit_qty: number | null;
+  partial_exit_price: number | null;
+  partial_exit_date: string | null;
+  remaining_qty: number;
+  trail_ema: number;
+  trail_ema_value: number | null;
+  latest_close: number | null;
+  trail_alert: boolean;
   current_price: number;
   price_as_of: string | null;
   price_source: 'CACHED_BAR' | 'ENTRY_FALLBACK' | string;
@@ -414,6 +506,12 @@ export interface ClosedTrade {
   stop_loss: number;
   target_price: number;
   quantity: number;
+  exit_mode: ExitMode | string;
+  partial_exit_qty: number | null;
+  partial_exit_price: number | null;
+  partial_exit_date: string | null;
+  remaining_qty: number | null;
+  trail_ema: number;
   exit_price: number | null;
   charges: number;
   gross_pnl: number | null;
@@ -466,6 +564,12 @@ export interface JournalSummary {
   equity_curve: EquityCurvePoint[];
 }
 
+export interface PartialExitPayload {
+  partial_exit_qty: number;
+  partial_exit_price: number;
+  partial_exit_date: string;
+}
+
 export interface CloseTradePayload {
   exit_price: number;
   exit_date?: string;
@@ -490,6 +594,140 @@ export interface StockChartBar {
 export interface StockChartResponse {
   symbol: string;
   bars: StockChartBar[];
+}
+
+export type BacktestSetupFilter =
+  | 'ALL'
+  | 'BASE_BREAKOUT'
+  | 'EMA20_PULLBACK'
+  | 'VCP'
+  | 'GAP_UP_PULLBACK';
+
+export interface BacktestRunRequest {
+  setup_filter?: BacktestSetupFilter;
+  exit_mode?: ExitMode;
+  initial_capital?: number;
+  risk_pct?: number;
+  max_stop_pct?: number;
+  fixed_rr?: number;
+  max_open_positions?: number;
+  include_charges?: boolean;
+  regime_filter?: boolean;
+}
+
+export interface BacktestSummary {
+  total_trades: number;
+  wins: number;
+  losses: number;
+  win_rate_pct: number;
+  gross_pnl: number;
+  total_charges: number;
+  net_pnl: number;
+  return_pct: number;
+  initial_capital: number;
+  ending_equity: number;
+  profit_factor: number | null;
+  avg_r: number;
+  expectancy_r: number;
+  max_drawdown_pct: number;
+  avg_holding_days: number;
+}
+
+export interface BacktestSetupBreakdown {
+  setup_type: string;
+  count: number;
+  wins: number;
+  win_rate_pct: number;
+  profit_factor: number | null;
+  avg_r: number;
+  net_pnl: number;
+}
+
+export interface BacktestRegimeBreakdown {
+  regime: string;
+  count: number;
+  wins: number;
+  win_rate_pct: number;
+  profit_factor: number | null;
+  avg_r: number;
+  net_pnl: number;
+}
+
+export interface BacktestEquityPoint {
+  date: string;
+  equity: number;
+}
+
+export interface BacktestTradeRecord {
+  symbol: string;
+  setup_type: string;
+  regime_at_entry: string;
+  entry_date: string;
+  entry_price: number;
+  exit_date: string;
+  exit_price: number;
+  quantity: number;
+  exit_reason: string;
+  r_multiple: number;
+  gross_pnl: number;
+  charges: number;
+  net_pnl: number;
+  holding_days: number;
+}
+
+export interface BacktestRunResponse {
+  status: 'OK' | 'NO_DATA' | string;
+  message: string;
+  start_date: string | null;
+  end_date: string | null;
+  trading_days_replayed: number;
+  total_signals_generated: number;
+  summary: BacktestSummary;
+  by_setup: BacktestSetupBreakdown[];
+  by_regime: BacktestRegimeBreakdown[];
+  equity_curve: BacktestEquityPoint[];
+  trades: BacktestTradeRecord[];
+}
+
+export interface CalibrateProfileRequest {
+  min_trades?: number;
+  initial_capital?: number;
+  risk_pct?: number;
+  max_stop_pct?: number;
+  fixed_rr?: number;
+  max_open_positions?: number;
+  include_charges?: boolean;
+  regime_filter?: boolean;
+}
+
+export interface SetupRecommendedRule {
+  status: 'ALLOW' | 'BLOCK' | 'LOW_SAMPLE' | string;
+  best_exit_mode: ExitMode | string;
+  expectancy_r: number;
+  profit_factor: number | null;
+  total_trades: number;
+  win_rate_pct: number;
+  net_pnl: number;
+}
+
+export interface BacktestModeSnapshot {
+  summary: BacktestSummary;
+  by_setup: BacktestSetupBreakdown[];
+}
+
+export interface BacktestProfile {
+  id: number;
+  generated_at: string;
+  window_bars_note: string;
+  regime_filter: boolean;
+  include_charges: boolean;
+  fixed_oco: BacktestModeSnapshot;
+  partial_trail: BacktestModeSnapshot;
+  recommended_rules: Record<string, SetupRecommendedRule>;
+}
+
+export interface LatestBacktestProfileResponse {
+  profile: BacktestProfile | null;
 }
 
 export interface SetupMatchDetail {
@@ -535,6 +773,9 @@ export interface ScreenerCandidate {
   days_to_earnings: number | null;
   is_asm_gsm: boolean;
   sector_open_count: number;
+  rs_vs_nifty: number | null;
+  rs_vs_sector: number | null;
+  rs_percentile: number | null;
   pattern_meta?: {
     leg_depths_pct?: number[];
     vol_dryup_ratio?: number;
@@ -554,6 +795,7 @@ export interface ScreenerScanParams {
   min_setups?: number;
   focus_only?: boolean;
   delivery_only?: boolean;
+  leaders_only?: boolean;
   min_price?: number;
   min_turnover_cr?: number;
   include_all?: boolean;
@@ -678,6 +920,8 @@ export const apiClient = {
       query.set('focus_only', String(params.focus_only));
     if (params.delivery_only !== undefined)
       query.set('delivery_only', String(params.delivery_only));
+    if (params.leaders_only !== undefined)
+      query.set('leaders_only', String(params.leaders_only));
     if (params.min_price !== undefined)
       query.set('min_price', String(params.min_price));
     if (params.min_turnover_cr !== undefined)
@@ -751,6 +995,11 @@ export const apiClient = {
     request<{ deleted: number }>(`/api/planner/planned/${tradeId}`, {
       method: 'DELETE',
     }),
+  runAutoPlan: (payload: AutoPlanRequest): Promise<AutoPlanResponse> =>
+    request<AutoPlanResponse>('/api/planner/auto-plan', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   getJournalSummary: (month?: string): Promise<JournalSummary> => {
     const query = month ? `?month=${encodeURIComponent(month)}` : '';
     return request<JournalSummary>(`/api/journal/summary${query}`);
@@ -771,12 +1020,22 @@ export const apiClient = {
     buyPrice: number,
     sellPrice: number,
     qty: number,
+    partialExitQty?: number | null,
+    partialExitPrice?: number | null,
+    totalBuyQty?: number | null,
   ): Promise<ChargesBreakdown> => {
     const query = new URLSearchParams({
       buy_price: String(buyPrice),
       sell_price: String(sellPrice),
       qty: String(qty),
     });
+    if (partialExitQty && partialExitPrice) {
+      query.set('partial_exit_qty', String(partialExitQty));
+      query.set('partial_exit_price', String(partialExitPrice));
+      if (totalBuyQty) {
+        query.set('total_buy_qty', String(totalBuyQty));
+      }
+    }
     return request<ChargesBreakdown>(
       `/api/journal/estimate-charges?${query.toString()}`,
     );
@@ -785,6 +1044,14 @@ export const apiClient = {
     request<ClosedTrade>(`/api/journal/open/${tradeId}/stop`, {
       method: 'PATCH',
       body: JSON.stringify({ stop_loss: stopLoss }),
+    }),
+  recordPartialExit: (
+    tradeId: number,
+    payload: PartialExitPayload,
+  ): Promise<ClosedTrade> =>
+    request<ClosedTrade>(`/api/journal/trades/${tradeId}/partial-exit`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
   closeOpenTrade: (
     tradeId: number,
@@ -800,4 +1067,18 @@ export const apiClient = {
     request<StockChartResponse>(
       `/api/screener/chart/${encodeURIComponent(symbol.trim().toUpperCase())}?days=${days}`,
     ),
+  runBacktest: (payload: BacktestRunRequest): Promise<BacktestRunResponse> =>
+    request<BacktestRunResponse>('/api/backtest/run', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  calibrateBacktestProfile: (
+    payload: CalibrateProfileRequest = {},
+  ): Promise<BacktestProfile> =>
+    request<BacktestProfile>('/api/backtest/calibrate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getLatestBacktestProfile: (): Promise<LatestBacktestProfileResponse> =>
+    request<LatestBacktestProfileResponse>('/api/backtest/profile/latest'),
 };

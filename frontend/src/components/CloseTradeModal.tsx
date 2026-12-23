@@ -63,6 +63,17 @@ export function CloseTradeModal({
     setError(null);
   }, [trade]);
 
+  const hasPartial =
+    trade !== null &&
+    trade.partial_exit_qty !== null &&
+    trade.partial_exit_qty > 0 &&
+    trade.partial_exit_price !== null;
+  const activeQty = trade
+    ? hasPartial
+      ? trade.remaining_qty
+      : trade.quantity
+    : 0;
+
   useEffect(() => {
     if (!trade) return;
     const parsedExit = Number(exitPrice);
@@ -71,7 +82,14 @@ export function CloseTradeModal({
     let cancelled = false;
     const timer = window.setTimeout(() => {
       apiClient
-        .estimateCharges(trade.entry_price, parsedExit, trade.quantity)
+        .estimateCharges(
+          trade.entry_price,
+          parsedExit,
+          activeQty,
+          hasPartial ? trade.partial_exit_qty : null,
+          hasPartial ? trade.partial_exit_price : null,
+          trade.quantity,
+        )
         .then((res) => {
           if (cancelled) return;
           setBreakdown(res);
@@ -88,7 +106,7 @@ export function CloseTradeModal({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [trade, exitPrice, chargesTouched]);
+  }, [trade, exitPrice, chargesTouched, hasPartial, activeQty]);
 
   if (!trade) return null;
 
@@ -101,7 +119,11 @@ export function CloseTradeModal({
       : breakdown?.total ?? 0;
 
   const grossPnl = validExit
-    ? (parsedExit - trade.entry_price) * trade.quantity
+    ? hasPartial && trade.partial_exit_qty !== null && trade.partial_exit_price !== null
+      ? trade.partial_exit_qty * trade.partial_exit_price +
+        activeQty * parsedExit -
+        trade.quantity * trade.entry_price
+      : (parsedExit - trade.entry_price) * trade.quantity
     : 0;
   const netPnl = grossPnl - effectiveCharges;
   const initialRisk = (trade.entry_price - trade.initial_stop_loss) * trade.quantity;
@@ -159,8 +181,9 @@ export function CloseTradeModal({
               Close Position · {trade.symbol}
             </h2>
             <p className="text-xs text-slate-400">
-              {trade.quantity} shares @ Entry ₹{trade.entry_price.toFixed(2)} ·
-              Initial SL ₹{trade.initial_stop_loss.toFixed(2)}
+              {hasPartial
+                ? `Closing ${activeQty} runner shares (Leg 1 booked: ${trade.partial_exit_qty} @ ₹${trade.partial_exit_price?.toFixed(2)}) · Entry ₹${trade.entry_price.toFixed(2)}`
+                : `${trade.quantity} shares @ Entry ₹${trade.entry_price.toFixed(2)} · Initial SL ₹${trade.initial_stop_loss.toFixed(2)}`}
             </p>
           </div>
           <button

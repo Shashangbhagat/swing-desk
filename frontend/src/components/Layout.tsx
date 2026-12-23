@@ -6,8 +6,10 @@ import {
   BookOpen,
   Calculator,
   CandlestickChart,
+  ClipboardCheck,
   Database,
   Filter,
+  FlaskConical,
   Settings,
 } from 'lucide-react';
 import { apiClient, type AppSettings } from '../api/client';
@@ -24,6 +26,8 @@ const NAV_ITEMS = [
   { to: '/screener', label: 'Setup Screener', icon: Filter },
   { to: '/planner', label: 'Trade Planner', icon: Calculator },
   { to: '/journal', label: 'Trade Journal', icon: BookOpen },
+  { to: '/backtest', label: 'Backtest', icon: FlaskConical },
+  { to: '/playbook', label: 'Playbook', icon: ClipboardCheck },
   { to: '/data', label: 'Data Sync', icon: Database },
 ];
 

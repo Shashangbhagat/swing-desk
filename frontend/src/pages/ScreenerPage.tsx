@@ -12,6 +12,7 @@ import {
   Plus,
   RefreshCw,
   ShieldAlert,
+  Sparkles,
   Star,
   Trash2,
   X,
@@ -24,6 +25,7 @@ import {
   type WatchlistItem,
   type WatchlistSyncResponse,
 } from '../api/client';
+import { AutoPlanModal } from '../components/AutoPlanModal';
 import { RiskFlagsModal } from '../components/RiskFlagsModal';
 import { StockChartModal } from '../components/StockChartModal';
 
@@ -52,6 +54,7 @@ interface PersistedScreenerFilters {
   confluenceOnly: boolean;
   focusOnly: boolean;
   deliveryOnly: boolean;
+  leadersOnly: boolean;
   hideBlocked: boolean;
   includeAll: boolean;
   minPrice: string;
@@ -63,6 +66,7 @@ const DEFAULT_SCREENER_FILTERS: PersistedScreenerFilters = {
   confluenceOnly: false,
   focusOnly: false,
   deliveryOnly: false,
+  leadersOnly: false,
   hideBlocked: false,
   includeAll: false,
   minPrice: '100',
@@ -84,6 +88,7 @@ function loadSavedFilters(): PersistedScreenerFilters {
       confluenceOnly: Boolean(parsed.confluenceOnly),
       focusOnly: Boolean(parsed.focusOnly),
       deliveryOnly: Boolean(parsed.deliveryOnly),
+      leadersOnly: Boolean(parsed.leadersOnly),
       hideBlocked: Boolean(parsed.hideBlocked),
       includeAll: Boolean(parsed.includeAll),
       minPrice:
@@ -199,6 +204,7 @@ export function ScreenerPage() {
   );
   const [focusOnly, setFocusOnly] = useState(initialFilters.focusOnly);
   const [deliveryOnly, setDeliveryOnly] = useState(initialFilters.deliveryOnly);
+  const [leadersOnly, setLeadersOnly] = useState(initialFilters.leadersOnly);
   const [hideBlocked, setHideBlocked] = useState(initialFilters.hideBlocked);
   const [includeAll, setIncludeAll] = useState(initialFilters.includeAll);
   const [minPrice, setMinPrice] = useState(initialFilters.minPrice);
@@ -213,6 +219,7 @@ export function ScreenerPage() {
         confluenceOnly,
         focusOnly,
         deliveryOnly,
+        leadersOnly,
         hideBlocked,
         includeAll,
         minPrice,
@@ -230,6 +237,7 @@ export function ScreenerPage() {
     confluenceOnly,
     focusOnly,
     deliveryOnly,
+    leadersOnly,
     hideBlocked,
     includeAll,
     minPrice,
@@ -241,6 +249,7 @@ export function ScreenerPage() {
     confluenceOnly ||
     focusOnly ||
     deliveryOnly ||
+    leadersOnly ||
     hideBlocked ||
     includeAll ||
     minPrice !== DEFAULT_SCREENER_FILTERS.minPrice ||
@@ -251,6 +260,7 @@ export function ScreenerPage() {
     setConfluenceOnly(DEFAULT_SCREENER_FILTERS.confluenceOnly);
     setFocusOnly(DEFAULT_SCREENER_FILTERS.focusOnly);
     setDeliveryOnly(DEFAULT_SCREENER_FILTERS.deliveryOnly);
+    setLeadersOnly(DEFAULT_SCREENER_FILTERS.leadersOnly);
     setHideBlocked(DEFAULT_SCREENER_FILTERS.hideBlocked);
     setIncludeAll(DEFAULT_SCREENER_FILTERS.includeAll);
     setMinPrice(DEFAULT_SCREENER_FILTERS.minPrice);
@@ -260,6 +270,7 @@ export function ScreenerPage() {
   // Watchlist & Risk Flags Modals
   const [showWatchlist, setShowWatchlist] = useState(false);
   const [showRiskModal, setShowRiskModal] = useState(false);
+  const [showAutoPlanModal, setShowAutoPlanModal] = useState(false);
   const [chartTarget, setChartTarget] = useState<ScreenerCandidate | null>(
     null,
   );
@@ -283,6 +294,7 @@ export function ScreenerPage() {
         min_setups: confluenceOnly ? 2 : 1,
         focus_only: focusOnly,
         delivery_only: deliveryOnly,
+        leaders_only: leadersOnly,
         min_price:
           Number.isFinite(parsedPrice) && parsedPrice >= 0 ? parsedPrice : 100,
         min_turnover_cr:
@@ -305,6 +317,7 @@ export function ScreenerPage() {
     confluenceOnly,
     focusOnly,
     deliveryOnly,
+    leadersOnly,
     hideBlocked,
     includeAll,
     minPrice,
@@ -423,6 +436,15 @@ export function ScreenerPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setShowAutoPlanModal(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            Auto-Plan Top Setups
+          </button>
+
           <button
             type="button"
             onClick={() => setShowRiskModal(true)}
@@ -689,6 +711,16 @@ export function ScreenerPage() {
           <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-1.5 text-xs text-slate-300">
             <input
               type="checkbox"
+              checked={leadersOnly}
+              onChange={(e) => setLeadersOnly(e.target.checked)}
+              className="accent-emerald-500"
+            />
+            Leaders Only (RS &gt; 0)
+          </label>
+
+          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-1.5 text-xs text-slate-300">
+            <input
+              type="checkbox"
               checked={hideBlocked}
               onChange={(e) => setHideBlocked(e.target.checked)}
               className="accent-emerald-500"
@@ -845,6 +877,7 @@ export function ScreenerPage() {
                 <tr>
                   <th className="px-4 py-2.5 font-medium">Symbol</th>
                   <th className="px-4 py-2.5 font-medium">Setup</th>
+                  <th className="px-4 py-2.5 text-right font-medium">RS</th>
                   <th className="px-4 py-2.5 font-medium">Risk Check</th>
                   <th className="px-4 py-2.5 text-right font-medium">Close</th>
                   <th className="px-4 py-2.5 text-right font-medium">1D %</th>
@@ -870,7 +903,7 @@ export function ScreenerPage() {
                 {loadingScan ? (
                   <tr>
                     <td
-                      colSpan={11}
+                      colSpan={12}
                       className="px-4 py-10 text-center text-xs text-slate-400"
                     >
                       <span className="inline-flex items-center gap-2">
@@ -963,6 +996,53 @@ export function ScreenerPage() {
                               </span>
                             )}
                           </div>
+                        </td>
+
+                        <td
+                          className="whitespace-nowrap px-4 py-3 text-right tabular-nums"
+                          title={
+                            row.rs_vs_sector !== null
+                              ? `vs ${row.sector}: ${row.rs_vs_sector > 0 ? '+' : ''}${row.rs_vs_sector.toFixed(1)}%`
+                              : 'Sector index history unavailable'
+                          }
+                        >
+                          {row.rs_vs_nifty !== null ? (
+                            <div className="inline-flex flex-col items-end gap-0.5">
+                              <div className="inline-flex items-center gap-1.5">
+                                <span
+                                  className={`font-semibold ${
+                                    row.rs_vs_nifty > 0
+                                      ? 'text-emerald-400'
+                                      : row.rs_vs_nifty < 0
+                                        ? 'text-rose-400'
+                                        : 'text-slate-400'
+                                  }`}
+                                >
+                                  {row.rs_vs_nifty > 0 ? '+' : ''}
+                                  {row.rs_vs_nifty.toFixed(1)}%
+                                </span>
+                                {row.rs_percentile !== null && (
+                                  <span
+                                    className={`rounded border px-1 py-0.2 font-mono text-[10px] font-semibold ${
+                                      row.rs_percentile >= 75
+                                        ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                                        : 'border-slate-700 bg-slate-800/80 text-slate-400'
+                                    }`}
+                                  >
+                                    P{row.rs_percentile}
+                                  </span>
+                                )}
+                              </div>
+                              {row.rs_vs_sector !== null && (
+                                <span className="text-[10px] text-slate-500">
+                                  vs Sec: {row.rs_vs_sector > 0 ? '+' : ''}
+                                  {row.rs_vs_sector.toFixed(1)}%
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-slate-500">—</span>
+                          )}
                         </td>
 
                         <td className="whitespace-nowrap px-4 py-3">
@@ -1068,7 +1148,7 @@ export function ScreenerPage() {
                 ) : (
                   <tr>
                     <td
-                      colSpan={11}
+                      colSpan={12}
                       className="px-4 py-10 text-center text-xs text-slate-500"
                     >
                       No setups matched your active filters. Try relaxing
@@ -1094,6 +1174,11 @@ export function ScreenerPage() {
         entryPrice={chartTarget?.suggested_entry}
         stopLoss={chartTarget?.suggested_stop}
         onClose={() => setChartTarget(null)}
+      />
+
+      <AutoPlanModal
+        isOpen={showAutoPlanModal}
+        onClose={() => setShowAutoPlanModal(false)}
       />
     </div>
   );

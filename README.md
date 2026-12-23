@@ -1,25 +1,58 @@
-# Swing Desk — NSE Cash Equity Swing Trading Command Center
+# Swing Desk
 
-A local-first, rule-enforced Indian NSE Cash Equity swing trading workstation built for macOS (Apple Silicon) and desktop workflows.
+> A local-first NSE swing trading command center for disciplined trend following. No F&O, no paid APIs, ~15 minutes after market close.
 
-Swing Desk combines **EOD market data ingestion**, **Market Regime classification**, **Sector Relative Strength ranking**, **Technical + Delivery Screener**, **ASM/Earnings/Clustering exclusion guards**, **Fixed-Fractional Position Sizing + Zerodha GTT helper**, and a **Trade Journal with Trailing Stops & Monthly Drawdown Circuit Breaker** — backed by a local SQLite database so your data never leaves your machine.
+![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
+![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
+![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)
+
+<!-- Drop screenshots or a demo GIF here before publishing, e.g.:
+![Swing Desk Demo](docs/demo.gif)
+-->
 
 ---
 
-## Tech Stack
+## Why Swing Desk?
 
-- **Backend:** Python 3.11+, FastAPI, SQLAlchemy, SQLite (`backend/data/swing_desk.db`), Pandas, yfinance
-- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, React Router, Recharts, TradingView `lightweight-charts`, Lucide Icons
+- **Local-First SQLite Architecture:** All trades, watchlists, backtest profiles, and NSE Bhavcopy data stay strictly on your machine (`backend/data/swing_desk.db`) — zero cloud subscriptions or paid market data APIs.
+- **Rule-Enforced Execution:** Built-in guardrails enforce **Market Regime** gating, **Sector & Stock Relative Strength**, **ASM/GSM & Earnings exclusions**, sector concentration limits, and a **−5% monthly drawdown breaker**.
+- **NSE Cash Equity Only:** Long-only end-of-day trend following across liquid NSE stocks — no intraday noise or F&O.
+- **Built for Zerodha GTT:** Generates copy-ready Single Entry and OCO Stop/Target values along with estimated Indian CNC delivery charges (STT, exchange/SEBI fees, stamp duty, GST, and DP charges).
+
+---
+
+## Key Features
+
+- **Market Regime & Sector RS (`/` & `/sectors`):** Evaluates Nifty 50, Nifty Midcap 150, and India VIX for **GREEN / YELLOW / RED** regime gating (`1.0%` vs `0.5%` vs `0%` risk, position slot caps) and ranks 7 NSE sectoral indices vs. Nifty 50 to surface the top 2–3 Focus Sectors.
+- **Multi-Setup Screener (`/screener`):** Detects **`BASE_BREAKOUT`**, **`EMA20_PULLBACK`**, **`VCP`**, and **`GAP_UP_PULLBACK`** with multi-pattern **confluence tracking**, **Stock-Level RS (`P0–P100`)** and `Leaders Only` filter, **Delivery Spike** detection from NSE Bhavcopy CSVs, ASM/GSM & earnings flags, and an interactive `lightweight-charts` candlestick modal (with 9/15/20/50 EMA overlays).
+- **Backtest-Aware Auto-Planner:** One-click **Dry Run** preview (`Auto-Plan Top Setups`) that enforces regime caps, monthly drawdown breaker, sector cap (`2` max), stop-loss cap (`8%`), and anti-chase gap rules, and optionally blocks negative-expectancy setups or auto-selects exit modes using your cached backtest profile.
+- **Trade Planner & Partial Exits (`/planner`):** Fixed-fractional share sizing (`25%` single-stock cap), 7-point rule checklist, and both **`Fixed OCO Target`** (`FIXED_OCO`) and **`2-Part Exit (50% @ +2R + Breakeven + 9/20 EMA Trail)`** (`PARTIAL_TRAIL`) Zerodha GTT helper cards.
+- **Journal & Analytics (`/journal`):** Tracks open positions against cached closes with `+1R` breakeven prompts, **Book 50% @ +2R** partial exits, live `TRAIL EXIT` alerts, upward-only stop trailing, CNC charge calculation, CSV export, and setup-by-setup win rate & expectancy analytics.
+- **1Y Local Backtester (`/backtest`):** Zero-look-ahead day-by-day replay over cached `daily_bars` with simulated regime filter, `+2.5%` gap-up skip rule, equity curve, setup/regime breakdowns, and **`Save & Calibrate Auto-Planner`**.
+- **Playbook & Daily Routine (`/playbook`):** Interactive post-market checklist persisted daily in `localStorage`, paired with live regime action guidance and backtest calibration-age reminders.
+- **Local Data Engine (`/data`):** Caches 1Y Nifty & sectoral daily OHLCV bars via `yfinance` and ingests NSE `sec_bhavdata_full_*.csv` Bhavcopy files (`EQ` series + delivery volume) via auto-fetch or manual CSV upload.
 
 ---
 
 ## Quick Start
 
-### 1. Prerequisites
+### Windows (No Coding Required)
+
+1. Download and unzip this folder (or `git clone`).
+2. Double-click **`setup.bat`** (first time only — installs Python/Node via `winget` if needed, creates `backend\.venv`, installs dependencies, and creates a **Swing Desk** shortcut on your Desktop).
+   > *If Windows SmartScreen shows "Windows protected your PC", click **More info → Run anyway**.*
+3. Double-click **`start.bat`** (or the Desktop shortcut) — starts the backend and frontend minimized and opens `http://127.0.0.1:5173` automatically.
+4. Leave the two minimized terminal windows running while trading, and double-click **`stop.bat`** when finished.
+
+### macOS / Linux
+
+#### Prerequisites
 - Python `3.11+`
 - Node.js `20+` and `npm`
 
-### 2. One-Time Setup
+#### One-Time Setup
 ```bash
 # Backend virtual environment & dependencies
 cd backend
@@ -35,14 +68,13 @@ npm install
 cd ..
 ```
 
-### 3. Launch with One Command
-From the repository root:
+#### One-Command Launch
 ```bash
 ./start.sh
 ```
-This boots the FastAPI backend (`http://localhost:8000`), starts the Vite UI (`http://localhost:5173`), waits until both respond, and opens the dashboard in your default browser. Press `Ctrl+C` in the terminal to cleanly shut down both servers.
+Starts FastAPI (`http://localhost:8000`) and Vite (`http://localhost:5173`), waits for both to respond, and opens the dashboard. Press `Ctrl+C` to cleanly stop both servers.
 
-### Manual Run (Two Terminals)
+#### Manual Run (Two Terminals)
 ```bash
 # Terminal 1 — Backend (port 8000)
 cd backend
@@ -56,59 +88,50 @@ npm run dev
 
 ---
 
-## How to Get the Most Out of Swing Desk
+## Daily & Monthly Operating Cadence
 
-Swing Desk is designed around a disciplined **post-market EOD routine** (15–20 minutes after NSE close) and a **weekend review loop**:
-
-### Daily Post-Market Workflow
-
-1. **Sync EOD Data (`/data` & `/screener`)**
-   - On **`/data`**, click **Sync Market Indices (1Y Daily)** to cache Nifty 50 (`^NSEI`), Nifty Midcap 150, India VIX (`^INDIAVIX`), and 7 NSE sectoral indices.
-   - Fetch or upload NSE's **`sec_bhavdata_full_DDMMYYYY.csv`** (`EQ` series + delivery volume). If NSE blocks automated requests (`403`/`404`), download the file directly from NSE Archives in your browser and drag-and-drop it into the uploader.
-   - On **`/screener`**, click **Sync Stock Bars (6M)** to refresh daily OHLCV history for your watchlist.
-
-2. **Check Market Regime First (`/`)**
-   - Before scanning stocks, check the top regime banner:
-     - **GREEN (Risk-On):** Full configured risk per trade (e.g., `1.0%`), up to `6` open positions.
-     - **YELLOW (Choppy / Caution):** Half risk per trade, max `3` open positions — A+ setups only.
-     - **RED (Risk-Off):** `0%` new risk, `0` new positions — protect open stops and hold cash.
-   - India VIX spikes (`>= 18` caution, `>= 20` or `+25%` 5D surge -> `RED`) and Nifty/Midcap divergence automatically tighten posture.
-
-3. **Focus on Leading Sectors (`/sectors`)**
-   - Inspect sectors ranked by **Composite RS Score** (`0.4 × 1M RS + 0.6 × 3M RS` vs. Nifty 50).
-   - Concentrate your scanning energy on the **Top 2–3 Focus Sectors** marked `LEADING` or `IMPROVING`, and compare 60-day normalized curves against Nifty 50.
-
-4. **Screen Setups & Exclusion Flags (`/screener`)**
-   - Run scans for **Tight Base Breakouts** (`<= 10%` 12–15d consolidation near 60-day highs) and **Rising 20 EMA Pullbacks**.
-   - Look for candidates in **Focus Sectors** (emerald star) with **Delivery % Spikes** above their 20-day Bhavcopy average.
-   - Open **Manage Risk Flags** to sync upcoming earnings calendars and upload ASM/GSM surveillance CSVs; toggle **Hide Blocked (ASM/Earnings)** to avoid binary event risk.
-   - Click any ticker symbol to open the **120-Day Daily Candlestick Chart** (`20 EMA`, `50 EMA`, volume, and suggested Entry/Stop lines).
-
-5. **Size & Plan with Rule Checks (`/planner`)**
-   - Click **Plan Trade →** on any screener candidate to auto-hydrate Symbol, Sector, Setup, Entry, Stop-Loss, and a default `1:2.5` Target.
-   - Review the **7-point Rulebook Checklist** (Regime, `<= 8%` stop distance, `>= 1:2` R:R, `25%` single-stock allocation cap, ASM/Earnings, Sector Clustering `<= 2`, and Max Open Positions).
-   - Copy the **Zerodha GTT (Single Buy Entry + OCO Stop-Loss / Target)** levels and note the **Skip If Gap Above (`+2.5%`)** ceiling so you never chase gap-ups.
-   - Click **Save as Planned Trade**, then click **Mark Open** once filled.
-
-6. **Manage Stops, Charges & Drawdown (`/journal`)**
-   - Track **Open Positions** against cached daily closes with automated management prompts:
-     - **`MOVE TO BREAKEVEN`** at `+1R`
-     - **`TRAIL 2R`** at `+2R`
-     - **`TIME STOP WARN`** if stagnant for `10+` trading days
-   - **Trail Stop** enforces the rulebook guard: stops can only move **upward** (never widened downward).
-   - When exiting, **Close Trade** pre-calculates Indian equity delivery charges (STT, NSE txn, SEBI fee, stamp duty, GST, and DP charge — editable to match your broker contract note).
-   - Keep an eye on the **Monthly Drawdown Breaker** (`-5%` default in **Settings**). Wait until you have logged **20–30 closed trades** before modifying your strategy rules.
+| Cadence | Route(s) | Actions |
+|---|---|---|
+| **Daily (after 6:00 PM IST)** | `/data` → `/` → `/screener` → `/journal` | Sync indices & upload Bhavcopy CSV (`/data`) → check Market Regime (`/`) → if Green/Yellow, run **Auto-Plan Top Setups** dry run & queue `PLANNED` trades (`/screener`) → review open stops, `+1R` breakeven, `50% @ +2R`, & `TRAIL EXIT` alerts (`/journal`). |
+| **Market Hours (9:15 AM – 3:30 PM IST)** | `/planner` | Place Zerodha entry GTT before 9:15 AM, skip if stock gaps up `> +2.5%`, mark `OPEN` once filled and arm OCO Stop/Target. |
+| **Monthly (or watchlist / regime shift)** | `/backtest` | Run **Save & Calibrate Auto-Planner** to refresh edge filters (`ALLOW` / `BLOCK` / `LOW_SAMPLE`) and optimal exit modes without curve-fitting daily. |
 
 ---
 
-## Configuration & Customization
+## Tech Stack & Folder Structure
 
-- **Capital & Risk Settings:** Click **Settings** in the top bar to configure `Portfolio Capital (INR)`, `Risk per Trade (%)`, and `Monthly Breaker (%)` (persisted in SQLite `app_settings`).
-- **Watchlist:** On `/screener`, click **Manage Watchlist** to add or remove NSE symbols (seeded with 38 liquid large/midcap stocks across 7 Nifty sectors on first startup).
-- **Environment Variables:** See [backend/.env.example](backend/.env.example) (`DB_PATH`, `CORS_ORIGINS`).
+- **Backend:** Python 3.11+, FastAPI, SQLAlchemy, SQLite, Pandas, yfinance
+- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, React Router, Recharts, TradingView `lightweight-charts`, Lucide Icons
+
+```text
+swing-desk/
+├── setup.bat                  # Windows first-time one-click setup
+├── start.bat                  # Windows one-click launcher
+├── stop.bat                   # Windows clean shutdown
+├── start.sh                   # macOS / Linux one-command launcher
+├── backend/
+│   ├── app/
+│   │   ├── main.py            # FastAPI entrypoint & lifespan DB init
+│   │   ├── config.py          # DB path & CORS settings
+│   │   ├── db.py              # SQLite engine & additive column migrations
+│   │   ├── models.py          # SQLAlchemy models (trades, bhavcopy, bars, profiles)
+│   │   ├── routers/           # data, regime, sectors, screener, risk, planner, journal, backtest
+│   │   └── services/          # Screener detectors, RS ranking, auto-planner, backtester, journal
+│   ├── data/                  # Auto-created SQLite DB & cached Bhavcopy CSVs (gitignored)
+│   ├── requirements.txt
+│   └── .env.example
+└── frontend/
+    ├── src/
+    │   ├── api/client.ts      # Typed FastAPI API client
+    │   ├── components/        # Layout, AutoPlanModal, RiskFlagsModal, StockChartModal, CloseTradeModal, SettingsModal
+    │   ├── pages/             # Regime (/), Sectors (/sectors), Screener (/screener), Planner (/planner),
+    │   │                      # Journal (/journal), Backtest (/backtest), Playbook (/playbook), Data Sync (/data)
+    │   └── App.tsx
+    └── package.json
+```
 
 ---
 
-## Privacy & Local Data
+## Disclaimer
 
-All SQLite databases (`backend/data/swing_desk.db`) and cached NSE Bhavcopy CSVs (`backend/data/bhavcopy/`) stay strictly local on your machine and are excluded via `.gitignore`.
+Swing Desk is an **educational and personal workflow tool**, not SEBI-registered investment advice. It does not connect to or auto-execute live broker orders. All historical backtests use locally cached daily bars and are subject to survivorship bias, corporate-action adjustments, gaps, and execution slippage. Trade strictly at your own risk.

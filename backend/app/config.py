@@ -9,5 +9,5 @@ if not DB_PATH.is_absolute():
 
 DATABASE_URL = f"sqlite:///{DB_PATH}"
 
-_raw_origins = os.getenv("CORS_ORIGINS", "http://localhost:5173")
+_raw_origins = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
 CORS_ORIGINS = [origin.strip() for origin in _raw_origins.split(",") if origin.strip()]

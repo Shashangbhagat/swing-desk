@@ -67,6 +67,12 @@ class Trade(Base):
     trailing_stop: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     target_price: Mapped[float] = mapped_column(Float, nullable=False)
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    exit_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="FIXED_OCO")
+    partial_exit_qty: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    partial_exit_price: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    partial_exit_date: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    remaining_qty: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    trail_ema: Mapped[int] = mapped_column(Integer, nullable=False, default=20)
     exit_price: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     charges: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     gross_pnl: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
@@ -176,3 +182,20 @@ class RiskFlag(Base):
         default=utc_now,
         onupdate=utc_now,
     )
+
+
+class BacktestProfile(Base):
+    """Cached 1Y historical backtest calibration snapshot for Auto-Planner gating."""
+
+    __tablename__ = "backtest_profiles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    generated_at: Mapped[str] = mapped_column(String(40), nullable=False)
+    window_bars_note: Mapped[str] = mapped_column(
+        String(120), nullable=False, default="1Y local daily_bars"
+    )
+    regime_filter: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    include_charges: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    fixed_oco_json: Mapped[str] = mapped_column(Text, nullable=False)
+    partial_trail_json: Mapped[str] = mapped_column(Text, nullable=False)
+    recommended_rules_json: Mapped[str] = mapped_column(Text, nullable=False)

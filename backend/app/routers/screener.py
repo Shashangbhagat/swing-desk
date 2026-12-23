@@ -77,6 +77,9 @@ class ScreenerCandidateOut(BaseModel):
     days_to_earnings: Optional[int] = None
     is_asm_gsm: bool = False
     sector_open_count: int = 0
+    rs_vs_nifty: Optional[float] = None
+    rs_vs_sector: Optional[float] = None
+    rs_percentile: Optional[int] = None
     pattern_meta: Optional[dict] = None
 
 
@@ -192,6 +195,7 @@ def scan_setups(
     min_setups: int = Query(default=1, ge=1, le=4),
     focus_only: bool = Query(default=False),
     delivery_only: bool = Query(default=False),
+    leaders_only: bool = Query(default=False),
     min_price: float = Query(default=100.0, ge=0.0),
     min_turnover_cr: float = Query(default=10.0, ge=0.0),
     include_all: bool = Query(default=False),
@@ -206,6 +210,7 @@ def scan_setups(
         min_setups=min_setups,
         focus_only=focus_only,
         delivery_only=delivery_only,
+        leaders_only=leaders_only,
         min_price=min_price,
         min_turnover_cr=min_turnover_cr,
         include_all=include_all,

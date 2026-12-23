@@ -15,7 +15,12 @@ from app.services.risk_flags import (
     evaluate_stock_risk,
     get_sector_exposure,
 )
-from app.services.sectors import compute_sector_relative_strength
+from app.services.sectors import (
+    BENCHMARK_SYMBOL,
+    SECTOR_INDICES,
+    _period_return_pct,
+    compute_sector_relative_strength,
+)
 
 DEFAULT_WATCHLIST: list[tuple[str, str]] = [
     # Nifty Bank
@@ -114,6 +119,9 @@ class ScreenerCandidate:
     days_to_earnings: Optional[int]
     is_asm_gsm: bool
     sector_open_count: int
+    rs_vs_nifty: Optional[float] = None
+    rs_vs_sector: Optional[float] = None
+    rs_percentile: Optional[int] = None
     pattern_meta: Optional[dict] = None
 
 
@@ -590,6 +598,62 @@ def _get_bhavcopy_metrics(
 
 
 VALID_SETUPS = ("VCP", "GAP_UP_PULLBACK", "BASE_BREAKOUT", "EMA20_PULLBACK")
+SECTOR_NAME_TO_SYMBOL = {name: sym for sym, name in SECTOR_INDICES}
+
+
+def _load_index_bars_map(db: Session) -> dict[str, pd.DataFrame]:
+    """Load Nifty 50 and sector index daily close series once per screener scan."""
+    symbols = [BENCHMARK_SYMBOL] + [sym for sym, _ in SECTOR_INDICES]
+    rows = (
+        db.query(DailyBar)
+        .filter(DailyBar.symbol.in_(symbols))
+        .order_by(DailyBar.trade_date.asc())
+        .all()
+    )
+    grouped: dict[str, list[tuple[date, float]]] = {}
+    for row in rows:
+        grouped.setdefault(row.symbol, []).append((row.trade_date, float(row.close)))
+
+    return {
+        sym: pd.DataFrame(
+            {
+                "trade_date": [pt[0] for pt in pts],
+                "index_close": [pt[1] for pt in pts],
+            }
+        )
+        for sym, pts in grouped.items()
+    }
+
+
+def _compute_rs_vs_index(
+    stock_df: pd.DataFrame, index_df: Optional[pd.DataFrame]
+) -> Optional[float]:
+    """Compute SW-04 weighted 1M/3M RS excess return vs an index DataFrame."""
+    if index_df is None or len(stock_df) < 64 or len(index_df) < 64:
+        return None
+
+    merged = (
+        pd.merge(
+            stock_df[["trade_date", "close"]].rename(columns={"close": "stock_close"}),
+            index_df,
+            on="trade_date",
+            how="inner",
+        )
+        .sort_values("trade_date")
+        .reset_index(drop=True)
+    )
+    if len(merged) < 64:
+        return None
+
+    stock_1m = _period_return_pct(merged["stock_close"], 21)
+    stock_3m = _period_return_pct(merged["stock_close"], 63)
+    idx_1m = _period_return_pct(merged["index_close"], 21)
+    idx_3m = _period_return_pct(merged["index_close"], 63)
+
+    rs = 0.4 * (stock_1m - idx_1m) + 0.6 * (stock_3m - idx_3m)
+    if math.isnan(rs) or math.isinf(rs):
+        return None
+    return round(float(rs), 2)
 
 
 def run_screener_scan(
@@ -599,6 +663,7 @@ def run_screener_scan(
     min_setups: int = 1,
     focus_only: bool = False,
     delivery_only: bool = False,
+    leaders_only: bool = False,
     min_price: float = 100.0,
     min_turnover_cr: float = 10.0,
     include_all: bool = False,
@@ -623,6 +688,9 @@ def run_screener_scan(
 
     exposure_map = get_sector_exposure(db)
     risk_flags_map = {rf.symbol: rf for rf in db.query(RiskFlag).all()}
+    index_bars_map = _load_index_bars_map(db)
+    nifty_df = index_bars_map.get(BENCHMARK_SYMBOL)
+    watchlist_rs_values: dict[str, float] = {}
 
     watchlist = (
         db.query(WatchlistItem)
@@ -690,6 +758,10 @@ def run_screener_scan(
         if latest_as_of is None or latest_date > latest_as_of:
             latest_as_of = latest_date
 
+        rs_vs_nifty = _compute_rs_vs_index(df, nifty_df)
+        if rs_vs_nifty is not None:
+            watchlist_rs_values[item.symbol] = rs_vs_nifty
+
         close = float(df["close"].iloc[-1])
         prev_close = float(df["close"].iloc[-2])
         ema_20 = float(df["ema_20"].iloc[-1])
@@ -730,6 +802,8 @@ def run_screener_scan(
         if focus_only and not in_focus:
             continue
         if delivery_only and delivery_spike is not True:
+            continue
+        if leaders_only and (rs_vs_nifty is None or rs_vs_nifty <= 0):
             continue
 
         matched_types: list[str] = []
@@ -832,6 +906,11 @@ def run_screener_scan(
         if hide_blocked and risk_eval.risk_status == "BLOCKED":
             continue
 
+        sector_idx_sym = SECTOR_NAME_TO_SYMBOL.get(item.sector)
+        rs_vs_sector = _compute_rs_vs_index(
+            df, index_bars_map.get(sector_idx_sym) if sector_idx_sym else None
+        )
+
         matches.append(
             ScreenerCandidate(
                 symbol=item.symbol,
@@ -863,15 +942,35 @@ def run_screener_scan(
                 days_to_earnings=risk_eval.days_to_earnings,
                 is_asm_gsm=risk_eval.is_asm_gsm,
                 sector_open_count=risk_eval.sector_open_count,
+                rs_vs_nifty=rs_vs_nifty,
+                rs_vs_sector=rs_vs_sector,
+                rs_percentile=None,
                 pattern_meta=primary_meta,
             )
         )
+
+    rs_values = list(watchlist_rs_values.values())
+    total_rs = len(rs_values)
+    rs_percentile_map: dict[str, int] = {}
+    if total_rs == 1:
+        for sym in watchlist_rs_values:
+            rs_percentile_map[sym] = 100
+    elif total_rs > 1:
+        for sym, val in watchlist_rs_values.items():
+            below = sum(1 for v in rs_values if v < val)
+            equal = sum(1 for v in rs_values if v == val)
+            pct = round(((below + 0.5 * (equal - 1)) / (total_rs - 1)) * 100.0)
+            rs_percentile_map[sym] = max(0, min(100, int(pct)))
+
+    for m in matches:
+        m.rs_percentile = rs_percentile_map.get(m.symbol)
 
     matches.sort(
         key=lambda m: (
             0 if m.risk_status == "BLOCKED" else 1,
             1 if m.in_focus_sector else 0,
             m.setup_count,
+            m.rs_percentile if m.rs_percentile is not None else -1,
             1 if m.delivery_spike is True else 0,
             m.avg_turnover_20d_cr,
         ),

@@ -4,6 +4,7 @@ from datetime import date, timedelta
 import io
 from typing import Optional
 
+import pandas as pd
 from sqlalchemy.orm import Session
 
 from app.models import AppSettings, DailyBar, Trade, TradeStatus
@@ -38,6 +39,15 @@ class OpenTradeEnriched:
     quantity: int
     entry_date: date
     notes: Optional[str]
+    exit_mode: str
+    partial_exit_qty: Optional[int]
+    partial_exit_price: Optional[float]
+    partial_exit_date: Optional[str]
+    remaining_qty: int
+    trail_ema: int
+    trail_ema_value: Optional[float]
+    latest_close: Optional[float]
+    trail_alert: bool
     current_price: float
     price_as_of: Optional[date]
     price_source: str  # CACHED_BAR | ENTRY_FALLBACK
@@ -93,10 +103,22 @@ class JournalSummaryResult:
 
 
 def estimate_delivery_charges(
-    buy_price: float, sell_price: float, qty: int
+    buy_price: float,
+    sell_price: float,
+    qty: int,
+    partial_exit_qty: Optional[int] = None,
+    partial_exit_price: Optional[float] = None,
+    total_buy_qty: Optional[int] = None,
 ) -> ChargesBreakdown:
     """Estimate Indian NSE cash equity delivery charges (Zerodha-style zero brokerage)."""
-    if buy_price <= 0 or sell_price <= 0 or qty <= 0:
+    has_partial = (
+        partial_exit_qty is not None
+        and partial_exit_qty > 0
+        and partial_exit_price is not None
+        and partial_exit_price > 0
+    )
+
+    if buy_price <= 0 or sell_price <= 0 or (qty <= 0 and not has_partial):
         return ChargesBreakdown(
             buy_value=0.0,
             sell_value=0.0,
@@ -111,17 +133,44 @@ def estimate_delivery_charges(
             total=0.0,
         )
 
-    buy_value = round(buy_price * qty, 2)
-    sell_value = round(sell_price * qty, 2)
-    total_turnover = round(buy_value + sell_value, 2)
+    if has_partial:
+        assert partial_exit_qty is not None and partial_exit_price is not None
+        buy_qty = (
+            total_buy_qty
+            if total_buy_qty is not None and total_buy_qty > 0
+            else (partial_exit_qty + qty)
+        )
+        buy_value = round(buy_price * buy_qty, 2)
+        sell1_value = round(partial_exit_price * partial_exit_qty, 2)
+        sell2_value = round(sell_price * qty, 2)
+        sell_value = round(sell1_value + sell2_value, 2)
+        total_turnover = round(buy_value + sell_value, 2)
 
-    brokerage = 0.0
-    stt = float(round(buy_value * 0.001 + sell_value * 0.001))
-    exchange_txn_charge = round(total_turnover * 0.0000297, 2)
-    sebi_fee = round(total_turnover * 0.000001, 2)
-    stamp_duty = float(round(buy_value * 0.00015))
-    gst = round((exchange_txn_charge + sebi_fee) * 0.18, 2)
-    dp_charge = 15.34
+        brokerage = 0.0
+        stt = float(
+            round(buy_value * 0.001)
+            + round(sell1_value * 0.001)
+            + round(sell2_value * 0.001)
+        )
+        exchange_txn_charge = round(total_turnover * 0.0000297, 2)
+        sebi_fee = round(total_turnover * 0.000001, 2)
+        stamp_duty = float(round(buy_value * 0.00015))
+        gst = round((exchange_txn_charge + sebi_fee) * 0.18, 2)
+        dp_legs = (1 if partial_exit_qty > 0 else 0) + (1 if qty > 0 else 0)
+        dp_charge = round(15.34 * max(1, dp_legs), 2)
+    else:
+        buy_value = round(buy_price * qty, 2)
+        sell_value = round(sell_price * qty, 2)
+        total_turnover = round(buy_value + sell_value, 2)
+
+        brokerage = 0.0
+        stt = float(round(buy_value * 0.001 + sell_value * 0.001))
+        exchange_txn_charge = round(total_turnover * 0.0000297, 2)
+        sebi_fee = round(total_turnover * 0.000001, 2)
+        stamp_duty = float(round(buy_value * 0.00015))
+        gst = round((exchange_txn_charge + sebi_fee) * 0.18, 2)
+        dp_charge = 15.34
+
     total = round(
         brokerage + stt + exchange_txn_charge + sebi_fee + stamp_duty + gst + dp_charge,
         2,
@@ -155,20 +204,25 @@ def _count_weekdays_held(entry_date: date, today: Optional[date] = None) -> int:
     return days
 
 
-def _latest_cached_price(db: Session, symbol: str) -> tuple[Optional[float], Optional[date]]:
-    bar = (
+def _latest_cached_price_and_ema(
+    db: Session, symbol: str, trail_ema: int
+) -> tuple[Optional[float], Optional[date], Optional[float]]:
+    bars = (
         db.query(DailyBar)
         .filter(DailyBar.symbol.in_([f"{symbol}.NS", symbol]))
-        .order_by(DailyBar.trade_date.desc())
-        .first()
+        .order_by(DailyBar.trade_date.asc())
+        .all()
     )
-    if bar is None:
-        return None, None
-    return float(bar.close), bar.trade_date
+    if not bars:
+        return None, None, None
+    span = 9 if trail_ema == 9 else 20
+    closes = pd.Series([float(b.close) for b in bars], dtype=float)
+    ema_val = round(float(closes.ewm(span=span, adjust=False).mean().iloc[-1]), 2)
+    return round(float(bars[-1].close), 2), bars[-1].trade_date, ema_val
 
 
 def get_open_trades_with_metrics(db: Session) -> list[OpenTradeEnriched]:
-    """Enrich all OPEN trades with cached close, unrealized P&L/R, and management signals."""
+    """Enrich all OPEN trades with cached close, R-multiple, trail EMA, and management signals."""
     open_trades = (
         db.query(Trade)
         .filter(Trade.status == TradeStatus.OPEN)
@@ -184,8 +238,19 @@ def get_open_trades_with_metrics(db: Session) -> list[OpenTradeEnriched]:
             else float(trade.stop_loss)
         )
         initial_risk = float(trade.entry_price) - initial_sl
+        eff_trail_ema = int(
+            trade.trail_ema or (9 if trade.setup_type == "GAP_UP_PULLBACK" else 20)
+        )
+        eff_exit_mode = trade.exit_mode or "FIXED_OCO"
+        eff_rem_qty = (
+            int(trade.remaining_qty)
+            if trade.remaining_qty is not None
+            else trade.quantity
+        )
 
-        cached_close, cached_date = _latest_cached_price(db, trade.symbol)
+        cached_close, cached_date, ema_val = _latest_cached_price_and_ema(
+            db, trade.symbol, eff_trail_ema
+        )
         if cached_close is not None:
             current_price = cached_close
             price_source = "CACHED_BAR"
@@ -193,8 +258,14 @@ def get_open_trades_with_metrics(db: Session) -> list[OpenTradeEnriched]:
             current_price = float(trade.entry_price)
             price_source = "ENTRY_FALLBACK"
 
+        trail_alert = bool(
+            cached_close is not None
+            and ema_val is not None
+            and cached_close < ema_val
+        )
+
         unrealized_pnl = round(
-            (current_price - float(trade.entry_price)) * trade.quantity, 2
+            (current_price - float(trade.entry_price)) * eff_rem_qty, 2
         )
         unrealized_r = (
             round((current_price - float(trade.entry_price)) / initial_risk, 2)
@@ -228,6 +299,19 @@ def get_open_trades_with_metrics(db: Session) -> list[OpenTradeEnriched]:
                 quantity=trade.quantity,
                 entry_date=trade.entry_date,
                 notes=trade.notes,
+                exit_mode=eff_exit_mode,
+                partial_exit_qty=trade.partial_exit_qty,
+                partial_exit_price=(
+                    round(float(trade.partial_exit_price), 2)
+                    if trade.partial_exit_price is not None
+                    else None
+                ),
+                partial_exit_date=trade.partial_exit_date,
+                remaining_qty=eff_rem_qty,
+                trail_ema=eff_trail_ema,
+                trail_ema_value=ema_val,
+                latest_close=cached_close,
+                trail_alert=trail_alert,
                 current_price=round(current_price, 2),
                 price_as_of=cached_date,
                 price_source=price_source,
@@ -267,6 +351,52 @@ def trail_open_trade_stop(
     return trade
 
 
+def record_partial_exit(
+    db: Session,
+    trade_id: int,
+    partial_exit_qty: int,
+    partial_exit_price: float,
+    partial_exit_date: str,
+) -> Trade:
+    """Book a partial exit on an OPEN trade and auto-raise stop-loss to breakeven."""
+    trade = db.query(Trade).filter(Trade.id == trade_id).first()
+    if not trade:
+        raise LookupError(f"Trade #{trade_id} not found.")
+    if trade.status != TradeStatus.OPEN:
+        raise ValueError(f"Trade #{trade_id} is {trade.status.value}, not OPEN.")
+    if trade.partial_exit_qty is not None:
+        raise ValueError("A partial exit has already been recorded for this trade.")
+    if partial_exit_price <= 0:
+        raise ValueError("Partial exit price must be positive.")
+    if partial_exit_qty <= 0:
+        raise ValueError("Partial exit quantity must be at least 1.")
+    if partial_exit_qty >= trade.quantity:
+        raise ValueError(
+            "Partial exit quantity must be less than total quantity; use Close Trade to exit all shares."
+        )
+
+    try:
+        parsed_date = date.fromisoformat(partial_exit_date.strip())
+    except ValueError as exc:
+        raise ValueError("Partial exit date must be YYYY-MM-DD.") from exc
+
+    if trade.initial_stop_loss is None:
+        trade.initial_stop_loss = float(trade.stop_loss)
+
+    trade.partial_exit_qty = partial_exit_qty
+    trade.partial_exit_price = round(float(partial_exit_price), 2)
+    trade.partial_exit_date = parsed_date.isoformat()
+    trade.remaining_qty = trade.quantity - partial_exit_qty
+
+    new_sl = round(max(float(trade.stop_loss), float(trade.entry_price)), 2)
+    trade.stop_loss = new_sl
+    trade.trailing_stop = new_sl
+
+    db.commit()
+    db.refresh(trade)
+    return trade
+
+
 def close_open_trade(
     db: Session,
     trade_id: int,
@@ -276,7 +406,7 @@ def close_open_trade(
     charges: Optional[float] = None,
     notes: Optional[str] = None,
 ) -> Trade:
-    """Close an OPEN trade, compute gross/net P&L and R-multiple, and persist."""
+    """Close an OPEN trade, compute gross/net P&L (including any partial leg) and R-multiple, and persist."""
     trade = db.query(Trade).filter(Trade.id == trade_id).first()
     if not trade:
         raise LookupError(f"Trade #{trade_id} not found.")
@@ -288,15 +418,49 @@ def close_open_trade(
     if trade.initial_stop_loss is None:
         trade.initial_stop_loss = float(trade.stop_loss)
 
-    effective_charges = (
-        round(float(charges), 2)
-        if charges is not None
-        else estimate_delivery_charges(
-            float(trade.entry_price), exit_price, trade.quantity
-        ).total
+    has_partial = (
+        trade.partial_exit_qty is not None
+        and trade.partial_exit_qty > 0
+        and trade.partial_exit_price is not None
     )
 
-    gross_pnl = round((exit_price - float(trade.entry_price)) * trade.quantity, 2)
+    if has_partial:
+        assert trade.partial_exit_qty is not None and trade.partial_exit_price is not None
+        rem_qty = (
+            trade.remaining_qty
+            if trade.remaining_qty is not None
+            else (trade.quantity - trade.partial_exit_qty)
+        )
+        trade.remaining_qty = rem_qty
+        effective_charges = (
+            round(float(charges), 2)
+            if charges is not None
+            else estimate_delivery_charges(
+                buy_price=float(trade.entry_price),
+                sell_price=exit_price,
+                qty=rem_qty,
+                partial_exit_qty=trade.partial_exit_qty,
+                partial_exit_price=float(trade.partial_exit_price),
+                total_buy_qty=trade.quantity,
+            ).total
+        )
+        gross_pnl = round(
+            (trade.partial_exit_qty * float(trade.partial_exit_price))
+            + (rem_qty * exit_price)
+            - (trade.quantity * float(trade.entry_price)),
+            2,
+        )
+    else:
+        trade.remaining_qty = trade.quantity
+        effective_charges = (
+            round(float(charges), 2)
+            if charges is not None
+            else estimate_delivery_charges(
+                float(trade.entry_price), exit_price, trade.quantity
+            ).total
+        )
+        gross_pnl = round((exit_price - float(trade.entry_price)) * trade.quantity, 2)
+
     net_pnl = round(gross_pnl - effective_charges, 2)
     risk_amount = (float(trade.entry_price) - float(trade.initial_stop_loss)) * trade.quantity
     r_multiple = round(net_pnl / risk_amount, 2) if risk_amount > 0 else 0.0

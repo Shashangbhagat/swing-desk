@@ -14,6 +14,7 @@ from app.services.journal import (
     estimate_delivery_charges,
     get_journal_summary,
     get_open_trades_with_metrics,
+    record_partial_exit,
     trail_open_trade_stop,
 )
 
@@ -47,6 +48,15 @@ class OpenTradeEnrichedOut(BaseModel):
     quantity: int
     entry_date: date
     notes: Optional[str] = None
+    exit_mode: str = "FIXED_OCO"
+    partial_exit_qty: Optional[int] = None
+    partial_exit_price: Optional[float] = None
+    partial_exit_date: Optional[str] = None
+    remaining_qty: int
+    trail_ema: int = 20
+    trail_ema_value: Optional[float] = None
+    latest_close: Optional[float] = None
+    trail_alert: bool = False
     current_price: float
     price_as_of: Optional[date] = None
     price_source: str
@@ -71,6 +81,12 @@ class ClosedTradeOut(BaseModel):
     stop_loss: float
     target_price: float
     quantity: int
+    exit_mode: str = "FIXED_OCO"
+    partial_exit_qty: Optional[int] = None
+    partial_exit_price: Optional[float] = None
+    partial_exit_date: Optional[str] = None
+    remaining_qty: Optional[int] = None
+    trail_ema: int = 20
     exit_price: Optional[float] = None
     charges: float
     gross_pnl: Optional[float] = None
@@ -127,6 +143,12 @@ class TrailStopRequest(BaseModel):
     stop_loss: float = Field(gt=0)
 
 
+class PartialExitRequest(BaseModel):
+    partial_exit_qty: int = Field(gt=0)
+    partial_exit_price: float = Field(gt=0)
+    partial_exit_date: str = Field(min_length=8, max_length=16)
+
+
 class CloseTradeRequest(BaseModel):
     exit_price: float = Field(gt=0)
     exit_date: Optional[date] = None
@@ -173,10 +195,20 @@ def list_closed_trades(
 def estimate_charges(
     buy_price: float = Query(gt=0),
     sell_price: float = Query(gt=0),
-    qty: int = Query(gt=0),
+    qty: int = Query(ge=0),
+    partial_exit_qty: Optional[int] = Query(default=None, ge=1),
+    partial_exit_price: Optional[float] = Query(default=None, gt=0),
+    total_buy_qty: Optional[int] = Query(default=None, ge=1),
 ) -> ChargesBreakdownOut:
-    """Estimate Indian NSE cash equity delivery statutory & DP charges."""
-    res = estimate_delivery_charges(buy_price=buy_price, sell_price=sell_price, qty=qty)
+    """Estimate Indian NSE cash equity delivery statutory & DP charges (single or 2-leg exit)."""
+    res = estimate_delivery_charges(
+        buy_price=buy_price,
+        sell_price=sell_price,
+        qty=qty,
+        partial_exit_qty=partial_exit_qty,
+        partial_exit_price=partial_exit_price,
+        total_buy_qty=total_buy_qty,
+    )
     return ChargesBreakdownOut.model_validate(res, from_attributes=True)
 
 
@@ -189,6 +221,29 @@ def update_open_trade_stop(
     """Trail an OPEN trade's stop-loss upward (rejects downward widening)."""
     try:
         trade = trail_open_trade_stop(db, trade_id=trade_id, new_stop_loss=payload.stop_loss)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return ClosedTradeOut.model_validate(trade)
+
+
+@router.post("/trades/{trade_id}/partial-exit", response_model=ClosedTradeOut)
+def partial_exit_trade(
+    trade_id: int,
+    payload: PartialExitRequest,
+    db: Session = Depends(get_db),
+) -> ClosedTradeOut:
+    """Book a partial exit on an OPEN trade and automatically raise stop-loss to breakeven."""
+    try:
+        trade = record_partial_exit(
+            db=db,
+            trade_id=trade_id,
+            partial_exit_qty=payload.partial_exit_qty,
+            partial_exit_price=payload.partial_exit_price,
+            partial_exit_date=payload.partial_exit_date,
+        )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:

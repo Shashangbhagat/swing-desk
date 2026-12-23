@@ -43,7 +43,7 @@ def get_db() -> Generator[Session, None, None]:
 
 
 def ensure_trades_columns() -> None:
-    """Safely add SW-08 columns to an existing SQLite trades table without losing data."""
+    """Safely add SW-08/SW-11a columns to an existing SQLite trades table without losing data."""
     expected_columns = {
         "secondary_setups": "VARCHAR(200)",
         "initial_stop_loss": "FLOAT",
@@ -52,6 +52,12 @@ def ensure_trades_columns() -> None:
         "net_pnl": "FLOAT",
         "r_multiple": "FLOAT",
         "exit_reason": "VARCHAR(32)",
+        "exit_mode": "VARCHAR(32) NOT NULL DEFAULT 'FIXED_OCO'",
+        "partial_exit_qty": "INTEGER",
+        "partial_exit_price": "FLOAT",
+        "partial_exit_date": "VARCHAR(16)",
+        "remaining_qty": "INTEGER",
+        "trail_ema": "INTEGER NOT NULL DEFAULT 20",
     }
     with engine.begin() as conn:
         rows = conn.execute(text("PRAGMA table_info(trades)")).fetchall()
@@ -64,5 +70,25 @@ def ensure_trades_columns() -> None:
         conn.execute(
             text(
                 "UPDATE trades SET initial_stop_loss = stop_loss WHERE initial_stop_loss IS NULL"
+            )
+        )
+        conn.execute(
+            text(
+                "UPDATE trades SET exit_mode = 'FIXED_OCO' WHERE exit_mode IS NULL"
+            )
+        )
+        conn.execute(
+            text(
+                "UPDATE trades SET trail_ema = 9 WHERE trail_ema IS NULL AND setup_type = 'GAP_UP_PULLBACK'"
+            )
+        )
+        conn.execute(
+            text(
+                "UPDATE trades SET trail_ema = 20 WHERE trail_ema IS NULL"
+            )
+        )
+        conn.execute(
+            text(
+                "UPDATE trades SET remaining_qty = quantity WHERE remaining_qty IS NULL"
             )
         )

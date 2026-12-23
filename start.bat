@@ -40,9 +40,30 @@ if defined MISSING_FILE (
 if exist "%~dp0.node\node.exe" set "PATH=%~dp0.node;%PATH%"
 
 :: ------------------------------------------------------------
-:: 3. Resolve npm.cmd and ensure Node.js is on PATH
+:: 3. Ensure active Node.js is >= 20 and resolve npm.cmd
 :: ------------------------------------------------------------
 :resolve_npm
+set "NODE_MAJOR_OK=0"
+set "CHECK_MAJOR="
+if exist "%~dp0.node\node.exe" set "PATH=%~dp0.node;%PATH%"
+for /f "usebackq delims=" %%M in (`node -p "process.versions.node.split('.')[0]" 2^>nul`) do (
+    set "CHECK_MAJOR=%%M"
+)
+if defined CHECK_MAJOR (
+    echo "%CHECK_MAJOR%"| findstr /R "^\"[0-9][0-9]*\"$" >nul 2>&1
+    if not errorlevel 1 if %CHECK_MAJOR% GEQ 20 set "NODE_MAJOR_OK=1"
+)
+if "%NODE_MAJOR_OK%"=="1" goto :find_npm_cmd
+
+echo [!] Active Node.js is missing or older than v20. Running setup.bat --no-launch...
+call "%~dp0setup.bat" --no-launch
+if errorlevel 1 (
+    set "FAIL_MSG=setup.bat failed while preparing Node.js 22 LTS."
+    goto :fail_exit
+)
+if exist "%~dp0.node\node.exe" set "PATH=%~dp0.node;%PATH%"
+
+:find_npm_cmd
 set "NPM_CMD="
 if exist "%~dp0.node\npm.cmd" set "NPM_CMD=%~dp0.node\npm.cmd"
 if not defined NPM_CMD for /f "usebackq delims=" %%E in (`where npm.cmd 2^>nul`) do (

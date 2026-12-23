@@ -105,7 +105,7 @@ echo       [DONE] Python %PY_VER% ready ("%PYTHON_EXE%")
 set "STATUS_PY=OK"
 
 :: ------------------------------------------------------------
-:: [3/7] Node.js LTS (>= 20) & npm (portable fallback in .node\)
+:: [3/7] Node.js LTS (>= 20) & npm (pinned portable fallback in .node\)
 :: ------------------------------------------------------------
 echo.
 title Swing Desk Setup - [3/7] Checking Node.js LTS ^& npm
@@ -117,54 +117,59 @@ if defined NODE_EXE if defined NPM_CMD (
 )
 
 echo [INFO] System Node.js is missing or older than v20. Keeping your global Node.js untouched and downloading portable Node.js LTS locally...
-call :require_online "Portable Node.js 22 LTS"
+call :require_online "Portable Node.js v22.14.0"
 if errorlevel 1 goto :fail_exit
 
-echo       [DOWNLOADING] Portable Node.js 22 LTS zip (~30 MB, please wait)...
+set "NODE_ZIP_URL=https://nodejs.org/dist/v22.14.0/node-v22.14.0-win-x64.zip"
 set "NODE_ZIP=%TEMP%\node-portable.zip"
 set "NODE_EXTRACT=%TEMP%\node-portable-extract"
 set "NODE_DEST=%~dp0.node"
-set "NODE_URL="
 if exist "%NODE_ZIP%" del /f /q "%NODE_ZIP%" >nul 2>&1
 if exist "%NODE_EXTRACT%" rmdir /s /q "%NODE_EXTRACT%" >nul 2>&1
 
-for /f "usebackq delims=" %%U in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "try { $idx = Invoke-RestMethod -Uri 'https://nodejs.org/dist/index.json' -UseBasicParsing; $lts = $idx | Where-Object { $_.version -like 'v22.*' -and $_.lts -ne $false } | Select-Object -First 1; if (-not $lts) { $lts = $idx | Where-Object { $_.lts -ne $false } | Select-Object -First 1 }; if ($lts) { Write-Output ('https://nodejs.org/dist/' + $lts.version + '/node-' + $lts.version + '-win-x64.zip') } else { Write-Output 'https://nodejs.org/dist/v22.14.0/node-v22.14.0-win-x64.zip' } } catch { Write-Output 'https://nodejs.org/dist/v22.14.0/node-v22.14.0-win-x64.zip' }" 2^>nul`) do (
-    if not "%%U"=="" set "NODE_URL=%%U"
-)
-if not defined NODE_URL set "NODE_URL=https://nodejs.org/dist/v22.14.0/node-v22.14.0-win-x64.zip"
+echo       [DOWNLOADING] Portable Node.js v22.14.0 zip (~30 MB, please wait)...
+where curl.exe >nul 2>&1
+if errorlevel 1 goto :download_node_ps
+curl.exe -f -L --progress-bar -o "%NODE_ZIP%" "%NODE_ZIP_URL%"
+if not errorlevel 1 goto :extract_portable_node
+echo       [!] curl.exe failed; trying PowerShell download...
 
-call :download_file "%NODE_URL%" "%NODE_ZIP%"
+:download_node_ps
+powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Invoke-WebRequest -Uri $env:NODE_ZIP_URL -OutFile $env:NODE_ZIP -UseBasicParsing; exit 0 } catch { exit 1 }"
 if errorlevel 1 (
-    echo       [FAIL] Could not download portable Node.js zip from %NODE_URL%.
+    echo       [FAIL] Failed to download portable Node.js v22.14.0 from %NODE_ZIP_URL%.
     goto :fail_exit
 )
 
-echo       [INSTALLING] Extracting portable Node.js LTS into .node\...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "try { New-Item -ItemType Directory -Force -Path $env:NODE_EXTRACT | Out-Null; Expand-Archive -Path $env:NODE_ZIP -DestinationPath $env:NODE_EXTRACT -Force; $sub = Get-ChildItem -Path $env:NODE_EXTRACT -Directory -Filter 'node-v*-win-x64' | Select-Object -First 1; if (-not $sub) { exit 2 }; if (Test-Path $env:NODE_DEST) { Remove-Item -Path $env:NODE_DEST -Recurse -Force }; Move-Item -Path $sub.FullName -Destination $env:NODE_DEST; exit 0 } catch { exit 1 }"
+:extract_portable_node
+echo       [INSTALLING] Extracting portable Node.js v22.14.0 into .node\...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "try { New-Item -ItemType Directory -Force -Path $env:NODE_EXTRACT | Out-Null; Expand-Archive -LiteralPath $env:NODE_ZIP -DestinationPath $env:NODE_EXTRACT -Force; $src = Join-Path $env:NODE_EXTRACT 'node-v22.14.0-win-x64'; if (-not (Test-Path $src)) { exit 2 }; if (Test-Path $env:NODE_DEST) { Remove-Item -LiteralPath $env:NODE_DEST -Recurse -Force }; Copy-Item -LiteralPath $src -Destination $env:NODE_DEST -Recurse -Force; exit 0 } catch { Write-Error $_; exit 1 }"
 set "NODE_EXT_ERR=%ERRORLEVEL%"
 if exist "%NODE_ZIP%" del /f /q "%NODE_ZIP%" >nul 2>&1
 if exist "%NODE_EXTRACT%" rmdir /s /q "%NODE_EXTRACT%" >nul 2>&1
 if not "%NODE_EXT_ERR%"=="0" (
-    echo       [FAIL] Failed to extract portable Node.js LTS into "%~dp0.node".
+    echo       [FAIL] Failed to extract portable Node.js v22.14.0 into "%~dp0.node" (exit code %NODE_EXT_ERR%).
+    goto :fail_exit
+)
+
+if not exist "%~dp0.node\node.exe" (
+    echo       [FAIL] Portable node.exe missing at "%~dp0.node\node.exe".
+    goto :fail_exit
+)
+if not exist "%~dp0.node\npm.cmd" (
+    echo       [FAIL] Portable npm.cmd missing at "%~dp0.node\npm.cmd".
+    goto :fail_exit
+)
+
+call :get_node_major "%~dp0.node\node.exe"
+if not "%NODE_MAJOR_OK%"=="1" (
+    echo       [FAIL] Portable Node.js version check ^(^>= 20^) failed.
     goto :fail_exit
 )
 
 set "PATH=%~dp0.node;%PATH%"
 set "NODE_EXE=%~dp0.node\node.exe"
 set "NPM_CMD=%~dp0.node\npm.cmd"
-if not exist "%NODE_EXE%" (
-    echo       [FAIL] Portable node.exe was not found in "%~dp0.node".
-    goto :fail_exit
-)
-if not exist "%NPM_CMD%" (
-    echo       [FAIL] Portable npm.cmd was not found in "%~dp0.node".
-    goto :fail_exit
-)
-"%NODE_EXE%" -e "const v=parseInt(process.versions.node.split('.')[0],10); process.exit(v>=20?0:1)" >nul 2>&1
-if errorlevel 1 (
-    echo       [FAIL] Portable Node.js version check ^(^>= 20^) failed.
-    goto :fail_exit
-)
 for /f "usebackq delims=" %%V in (`"%NODE_EXE%" -v 2^>nul`) do set "NODE_VER=%%V"
 for /f "usebackq delims=" %%V in (`call "%NPM_CMD%" -v 2^>nul`) do set "NPM_VER=%%V"
 echo       [DONE] Portable Node.js %NODE_VER% ^& npm %NPM_VER% ready in .node\
@@ -282,13 +287,22 @@ title Swing Desk Setup - [6/7] Installing frontend packages (npm install)
 echo [6/7] Installing frontend packages (npm install)...
 set "NEED_NPM_INSTALL=0"
 set "FE_DIR=%REPO_ROOT%\frontend"
-powershell -NoProfile -Command "if (-not (Test-Path (Join-Path $env:FE_DIR 'node_modules\.bin\vite.cmd'))) { exit 1 } $lock = Join-Path $env:FE_DIR 'package-lock.json'; $nm = Join-Path $env:FE_DIR 'node_modules'; if ((Test-Path $lock) -and ((Get-Item $lock).LastWriteTimeUtc -gt (Get-Item $nm).LastWriteTimeUtc)) { exit 1 } exit 0" >nul 2>&1
+if not exist "%FE_DIR%\node_modules\.bin\vite.cmd" (
+    if exist "%FE_DIR%\node_modules" (
+        echo       [!] Clearing incomplete frontend\node_modules before install...
+        rmdir /s /q "%FE_DIR%\node_modules" >nul 2>&1
+    )
+    set "NEED_NPM_INSTALL=1"
+    goto :run_npm_install
+)
+powershell -NoProfile -Command "if ((Test-Path (Join-Path $env:FE_DIR 'package-lock.json')) -and ((Get-Item (Join-Path $env:FE_DIR 'package-lock.json')).LastWriteTimeUtc -gt (Get-Item (Join-Path $env:FE_DIR 'node_modules')).LastWriteTimeUtc)) { exit 1 } exit 0" >nul 2>&1
 if errorlevel 1 set "NEED_NPM_INSTALL=1"
 if "%NEED_NPM_INSTALL%"=="0" (
     echo       [OK] Already installed (frontend\node_modules up to date)
     goto :frontend_ready
 )
 
+:run_npm_install
 echo       [DOWNLOADING] Fetching frontend packages via npm (~60 MB, please wait)...
 echo       [INSTALLING] Running npm install inside frontend\ (may take 30-90 seconds)...
 pushd "%FE_DIR%"
@@ -448,38 +462,31 @@ set "NODE_VER="
 set "NPM_CMD="
 set "NPM_VER="
 
-:: 1. Prefer existing portable .node\ (>= 20) if present
+:: 1. Check portable .node\ FIRST (strictly require major >= 20)
 if not exist "%~dp0.node\node.exe" goto :detect_system_node
 if not exist "%~dp0.node\npm.cmd" goto :detect_system_node
-"%~dp0.node\node.exe" -e "const v=parseInt(process.versions.node.split('.')[0],10); process.exit(v>=20?0:1)" >nul 2>&1
-if errorlevel 1 goto :detect_system_node
+call :get_node_major "%~dp0.node\node.exe"
+if not "%NODE_MAJOR_OK%"=="1" goto :detect_system_node
 set "PATH=%~dp0.node;%PATH%"
 set "NODE_EXE=%~dp0.node\node.exe"
 set "NPM_CMD=%~dp0.node\npm.cmd"
 goto :read_node_ver
 
 :detect_system_node
-node -e "const v=parseInt(process.versions.node.split('.')[0],10); process.exit(v>=20?0:1)" >nul 2>&1
-if errorlevel 1 goto :detect_node_paths
 for /f "usebackq delims=" %%E in (`where node.exe 2^>nul`) do (
     if not defined NODE_EXE call :try_node_candidate "%%E"
 )
-if defined NODE_EXE (
-    for /f "usebackq delims=" %%E in (`where npm.cmd 2^>nul`) do (
-        if not defined NPM_CMD call :try_npm_candidate "%%E"
-    )
-)
-if defined NODE_EXE if defined NPM_CMD goto :read_node_ver
-
-:detect_node_paths
-set "NODE_EXE="
-set "NPM_CMD="
-if exist "%ProgramFiles%\nodejs\node.exe" call :try_node_candidate "%ProgramFiles%\nodejs\node.exe"
+if not defined NODE_EXE if exist "%ProgramFiles%\nodejs\node.exe" call :try_node_candidate "%ProgramFiles%\nodejs\node.exe"
 if not defined NODE_EXE if exist "%LOCALAPPDATA%\Programs\nodejs\node.exe" call :try_node_candidate "%LOCALAPPDATA%\Programs\nodejs\node.exe"
 if not defined NODE_EXE goto :eof
 
 for %%D in ("%NODE_EXE%") do (
     if exist "%%~dpDnpm.cmd" call :try_npm_candidate "%%~dpDnpm.cmd"
+)
+if not defined NPM_CMD (
+    for /f "usebackq delims=" %%E in (`where npm.cmd 2^>nul`) do (
+        if not defined NPM_CMD call :try_npm_candidate "%%E"
+    )
 )
 if not defined NPM_CMD (
     set "NODE_EXE="
@@ -492,9 +499,21 @@ for /f "usebackq delims=" %%V in (`"%NODE_EXE%" -v 2^>nul`) do set "NODE_VER=%%V
 for /f "usebackq delims=" %%V in (`call "%NPM_CMD%" -v 2^>nul`) do set "NPM_VER=%%V"
 goto :eof
 
+:get_node_major
+set "CHECK_MAJOR="
+set "NODE_MAJOR_OK=0"
+for /f "usebackq delims=" %%M in (`"%~1" -p "process.versions.node.split('.')[0]" 2^>nul`) do (
+    set "CHECK_MAJOR=%%M"
+)
+if not defined CHECK_MAJOR goto :eof
+echo "%CHECK_MAJOR%"| findstr /R "^\"[0-9][0-9]*\"$" >nul 2>&1
+if errorlevel 1 goto :eof
+if %CHECK_MAJOR% GEQ 20 set "NODE_MAJOR_OK=1"
+goto :eof
+
 :try_node_candidate
-"%~1" -e "const v=parseInt(process.versions.node.split('.')[0],10); process.exit(v>=20?0:1)" >nul 2>&1
-if not errorlevel 1 set "NODE_EXE=%~1"
+call :get_node_major "%~1"
+if "%NODE_MAJOR_OK%"=="1" set "NODE_EXE=%~1"
 goto :eof
 
 :try_npm_candidate
